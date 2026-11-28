@@ -548,6 +548,40 @@ public class GatherRunnerTests
     }
 
     [Fact]
+    public void A_node_in_reach_while_still_in_the_air_with_no_leg_running_is_landed_by_the_executor()
+    {
+        // Node 31338 and on, 26 Nov 21:22: hovering half a yalm over the node after a spot was given
+        // up, every stop went straight to opening — a bare dismount press for twelve seconds, "would
+        // not open after 0 attempt(s) … mounted=True", the next stop, the same — for three minutes.
+        var node = new Vector3(10, 0, 10);
+        var target = Target(node);
+        var world = new World();
+        var fake = new FakeTravelWorld { TerritoryId = 1187, IsMounted = true, IsInFlight = true, CanFlyHere = true, HoldsMount = true };
+        var runner = new GatherRunner(world, new Traveller(fake));
+        world.PlayerPosition = fake.PlayerPosition = node + new Vector3(0, 0.5f, 0);
+        world.Spawned.Add(target.NodeId);
+        world.Up.Add(target.NodeId);
+        world.NodeAt[target.NodeId] = node;
+        world.IsMounted = true;
+        world.IsInFlight = true;
+        runner.Begin(target, count: 1, minimumCollectability: 0);
+
+        // Twenty seconds, the game keeping the character in the saddle whoever asks.
+        for (var i = 0; i < 40; i++) { runner.Tick(); world.IsMounted = true; world.Advance(0.5); fake.Advance(0.5); }
+        Assert.True(runner.State == GatherRunState.Walking, $"state={runner.State} status='{runner.Status}'");
+        Assert.Contains("landing", runner.Status);
+        Assert.Equal(0, world.Dismounts);                                   // no bare press of our own
+        Assert.True(fake.Calls.Count(c => c == "Dismount") >= 4);          // the executor's, still asking
+        Assert.DoesNotContain(world.Log, m => m.Contains("would not open"));
+
+        // Down: it opens.
+        fake.HoldsMount = false;
+        world.IsInFlight = false; world.IsMounted = false;
+        for (var i = 0; i < 10 && runner.State == GatherRunState.Walking; i++) { runner.Tick(); world.Advance(0.5); fake.Advance(0.5); }
+        Assert.NotEqual(GatherRunState.Walking, runner.State);
+    }
+
+    [Fact]
     public void A_class_with_no_gearset_waits_while_one_is_saved_however_long_it_takes()
     {
         var target = Target(new Vector3(10, 0, 10)) with { ClassJobId = 17 };

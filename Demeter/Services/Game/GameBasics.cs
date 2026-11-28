@@ -155,13 +155,20 @@ public sealed unsafe class GameBasics : ITravelWorld, IRepairWorld, IAbilityStat
         }
     }
 
+    private DateTime _refusalSaidAt;
+
     private void UseGeneralAction(uint id, string what)
     {
         try
         {
             var manager = ActionManager.Instance();
-            if (manager != null)
-                manager->UseAction(ActionType.GeneralAction, id);
+            // Said once in ten seconds: the asking repeats every two while it is refused.
+            if (manager != null && !manager->UseAction(ActionType.GeneralAction, id) && DateTime.UtcNow - _refusalSaidAt > TimeSpan.FromSeconds(10))
+            {
+                _refusalSaidAt = DateTime.UtcNow;
+                _log($"{what} was refused by the game (status {manager->GetActionStatus(ActionType.GeneralAction, id)}; " +
+                     $"mounted={_condition[ConditionFlag.Mounted]}, in flight={_condition[ConditionFlag.InFlight]}).");
+            }
         }
         catch (Exception ex)
         {

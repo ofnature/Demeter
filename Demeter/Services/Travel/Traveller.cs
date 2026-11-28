@@ -147,6 +147,15 @@ public sealed class Traveller : ITravel
     /// <summary>A three-yalm descent touches down in a second or two; five is a descent that will not.</summary>
     private static readonly TimeSpan BlockedDescentAfter = TimeSpan.FromSeconds(5);
 
+    /// <summary>
+    /// A flight still running in arrival range with no headway this long is Ariadne hovering short
+    /// of its own idea of the point; it is stopped and the landing done from there.
+    /// </summary>
+    private static readonly TimeSpan HoverNearGoal = TimeSpan.FromSeconds(3);
+
+    /// <summary>A floor nearer than this, flat, is where the character already is: no reroute.</summary>
+    private const float FloorBesideAt = 2f;
+
     private readonly ITravelWorld _world;
 
     private Phase _phase;
@@ -647,6 +656,19 @@ public sealed class Traveller : ITravel
                 _bestDistance = distance;
                 _lastProgress = now;
             }
+
+            // Hanging in the air beside the point, Ariadne still at it: it waited out the whole
+            // three-minute budget with nothing asking to get off. Stop and land from here.
+            if (_land && _world.IsMounted && _world.IsInFlight && now - _lastProgress > HoverNearGoal
+                && (distance <= tolerance + ArrivalSlack || IsOverhead(target, tolerance)))
+            {
+                _world.StopMoving();
+                _world.Log($"Ariadne is hovering {distance:F1}y from {Fmt(target)} — landing from here.");
+                _detourTo = null;
+                _issued = false;
+                BeginLand();
+                return;
+            }
             if (now - _lastProgress > MoveTotal)
             {
                 _world.StopMoving();
@@ -660,9 +682,7 @@ public sealed class Traveller : ITravel
         _issued = false;
 
         // A flight that ends hanging over the point: horizontally there, above it — come down.
-        var overhead = _world.IsInFlight && _world.PlayerPosition.Y > target.Y
-                       && Vector3.Distance(target with { Y = _world.PlayerPosition.Y }, _world.PlayerPosition) <= tolerance + ArrivalSlack;
-        if (distance <= tolerance + ArrivalSlack || overhead
+        if (distance <= tolerance + ArrivalSlack || IsOverhead(target, tolerance)
             || result.StartsWith("goal reached", StringComparison.OrdinalIgnoreCase)
             || (result.StartsWith("closest reachable point", StringComparison.OrdinalIgnoreCase) && distance <= NearEnough))
         {
@@ -705,6 +725,10 @@ public sealed class Traveller : ITravel
         Fail($"Ariadne could not reach {Fmt(target)}: {result} ({distance:F1}y left)", TravelFailure.Point);
     }
 
+    private bool IsOverhead(Vector3 target, float tolerance)
+        => _world.IsInFlight && _world.PlayerPosition.Y > target.Y
+           && Vector3.Distance(target with { Y = _world.PlayerPosition.Y }, _world.PlayerPosition) <= tolerance + ArrivalSlack;
+
     private Phase Arrive()
     {
         if (_land && _world.IsMounted)
@@ -740,10 +764,20 @@ public sealed class Traveller : ITravel
                 return;
             var floor = _floorQuery.Status == TaskStatus.RanToCompletion && _floorQuery.Result is { } f ? f : _to;
             _descentRerouted = true;
-            _world.Log($"The descent is not landing (at {Fmt(_world.PlayerPosition)}) — flying over {Fmt(floor)} to come down on its floor.");
-            _detourTo = floor;
-            Enter(Phase.Move);
-            return;
+
+            // The floor is right below: a flight there goes nowhere, and Ariadne hovered on it with
+            // nothing asking to get off. Keep asking from here instead.
+            if (Vector3.Distance(floor with { Y = _world.PlayerPosition.Y }, _world.PlayerPosition) < FloorBesideAt)
+            {
+                _world.Log($"The descent is not landing (at {Fmt(_world.PlayerPosition)}), and the only floor is right below — still asking to get off.");
+            }
+            else
+            {
+                _world.Log($"The descent is not landing (at {Fmt(_world.PlayerPosition)}) — flying over {Fmt(floor)} to come down on its floor.");
+                _detourTo = floor;
+                Enter(Phase.Move);
+                return;
+            }
         }
 
         if (!_world.IsMounted)

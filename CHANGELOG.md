@@ -1,6 +1,13 @@
 # Changelog
 
 <!-- LATEST-START -->
+## v0.1.14 — 2026-11-28
+
+- A character still in the air beside a node is always landed by the travel code, which flies to a floor beside the node when the descent will not come down. After a spot was given up mid-hover, each next stop only pressed dismount for twelve seconds and moved on, and the character hung over the node until it was dismounted by hand
+- A descent that will not land, with the only floor right below, keeps asking to get off instead of flying to the spot it is already at
+- A flight left hovering beside its point with no headway for three seconds is stopped and landed from there, rather than waited on for up to three minutes
+- The log says when the game refuses a dismount (or another general action), with the game's reason, at most once every ten seconds
+
 ## v0.1.13 — 2026-11-26
 
 - A gear repair that fails (no dark matter, or the crafter level too low) is not tried again for the rest of the list run: the run says so and carries on gathering. It used to start the repair again at once, every eight seconds, and never gather

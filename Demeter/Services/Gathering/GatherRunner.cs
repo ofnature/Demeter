@@ -681,13 +681,19 @@ public sealed class GatherRunner
 
             if (live.Distance <= (live.NodeId == _closeInNode ? CloseReach : Traveller.InteractReach))
             {
-                // Reached in the air: the executor is landing — with its blocked-descent reroute —
-                // and cancelling it here left a bare dismount press against a descent that never
-                // finished, twelve seconds a node, five nodes running.
-                if (_world.IsInFlight && _travel.Status == TravelStatus.Running)
+                // Reached in the air: the executor lands — with its blocked-descent reroute — and a
+                // bare dismount press instead was a descent that never finished, twelve seconds a
+                // node. Also with no leg running, as after a spot given up while still hovering.
+                if (_world.IsInFlight)
                 {
                     Status = $"Node {live.NodeId}: landing";
-                    _travel.Tick();
+                    if (_travel.Status != TravelStatus.Running || _travelTo != live.Position)
+                    {
+                        _travelTo = live.Position;
+                        Walk(live.Position, target.TerritoryId);
+                    }
+                    if (_travel.Tick() == TravelStatus.Failed)
+                        NextSpot($"node {live.NodeId} could not be landed at ({_travel.FailReason})");
                     return;
                 }
                 BeginOpening(fromShort: false);

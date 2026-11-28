@@ -379,6 +379,52 @@ public class TravellerTests
     }
 
     [Fact]
+    public void A_descent_with_no_other_floor_beside_it_keeps_asking_to_get_off_rather_than_flying_nowhere()
+    {
+        // Node 31337 at (-334,94,-423): "flying over (-334,94,-423)", where it already was, and
+        // Ariadne hovered there with no dismount asked for until the player got off by hand.
+        var world = new FakeTravelWorld
+        {
+            CanFlyHere = true, HoldsMount = true, IsMounted = true, IsInFlight = true,
+            PlayerPosition = Node + new Vector3(60, 20, 0),
+            NearestReachableFn = (near, _) => near,   // the floor is the point, right below
+        };
+        var travel = new Traveller(world);
+        travel.Begin(1187, Node, fly: true, land: true);
+        TickUntilMoves(travel, world, 1);
+        Assert.Equal(1, world.MoveCount);
+        world.FinishMove("goal reached", Node + new Vector3(0, 0.6f, 0));   // hanging just over it
+
+        for (var i = 0; i < 20; i++) { travel.Tick(); world.Advance(0.5); }   // ten seconds
+        Assert.Contains(world.Logged, m => m.Contains("not landing"));
+        Assert.Equal(1, world.MoveCount);                                     // no flight to where it already is
+        Assert.True(world.Calls.Count(c => c == "Dismount") >= 4);            // still asking
+
+        world.HoldsMount = false;
+        Assert.Equal(TravelStatus.Done, Run(travel, world, ticks: 10));
+    }
+
+    [Fact]
+    public void A_flight_hovering_beside_its_point_is_stopped_and_landed()
+    {
+        // Ariadne still "moving", hanging in the air over the node, short of its own idea of arrival.
+        var world = new FakeTravelWorld
+        {
+            CanFlyHere = true, IsMounted = true, IsInFlight = true,
+            PlayerPosition = Node + new Vector3(1, 2.5f, 0),
+        };
+        var travel = new Traveller(world);
+        travel.Begin(1187, Node, fly: true, land: true);
+        TickUntilMoves(travel, world, 1);
+        Assert.True(world.IsMoving);
+
+        Assert.Equal(TravelStatus.Done, Run(travel, world, ticks: 20));      // ten seconds, not three minutes
+        Assert.Contains("Stop", world.Calls);
+        Assert.Contains("Dismount", world.Calls);
+        Assert.Contains(world.Logged, m => m.Contains("hovering"));
+    }
+
+    [Fact]
     public void A_fight_on_the_way_stops_the_move_gets_off_and_asks_again_after()
     {
         var world = new FakeTravelWorld { CanFlyHere = false };
