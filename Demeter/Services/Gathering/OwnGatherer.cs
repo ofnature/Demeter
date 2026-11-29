@@ -62,6 +62,13 @@ public interface IOwnGatherer
     /// <summary>For a timed-only item whose window is up: how long it stays up. Null otherwise.</summary>
     TimeSpan? UpFor(uint itemId, DateTime utc) => null;
 
+    /// <summary>
+    /// The timed nodes of the item that are up now and would show to this character. One node can
+    /// carry several items (Mor Dhona's carries all six clusters), and once worked it is gone for
+    /// the window for all of them. Empty when none is up or the item is not timed.
+    /// </summary>
+    IReadOnlyCollection<uint> TimedNodesUp(uint itemId, DateTime utc) => [];
+
     /// <summary>Go and get <paramref name="count"/> of it at <paramref name="collectability"/> or better.</summary>
     bool Start(uint itemId, int count, int collectability, uint territoryHint = 0);
 
@@ -207,18 +214,44 @@ public sealed class OwnGatherer : IOwnGatherer
 
     public string Where(uint itemId) => _source.For(itemId)?.Describe() ?? string.Empty;
 
-    public string Timer(uint itemId, DateTime utc) => EorzeaClock.Describe(_source.WindowsFor(itemId), utc);
+    public string Timer(uint itemId, DateTime utc) => EorzeaClock.Describe(WindowsShown(itemId), utc);
 
     public TimeSpan? WaitFor(uint itemId, DateTime utc)
     {
         if (!Enabled) return null;
-        var windows = _source.WindowsFor(itemId);
+        var windows = WindowsShown(itemId);
         if (windows.Count == 0) return null;
-        // A timed node the atlas cannot place is no use in or out of its window.
-        if (!_source.PointsFor(itemId).Any(p => p.Timed && p.HasZone && _atlas.SpawnsOf(p.NodeId).Count > 0))
-            return null;
         return EorzeaClock.UntilGatherable(windows, utc, GatheringPlan.TimedMinLeft);
     }
+
+    /// <summary>
+    /// The windows of the item's timed nodes this character would see, and the atlas can place.
+    /// Not every window the sheets list: Fire Cluster's level 80 window read as up, the run went for
+    /// it, could not start, and dropped the item ("Done — 0 of 4") with its level 50 node up again
+    /// in twenty minutes. Empty when the item is not timed-only.
+    /// </summary>
+    private IReadOnlyList<NodeWindow> WindowsShown(uint itemId)
+    {
+        if (_source.WindowsFor(itemId).Count == 0)
+            return [];
+        return _source.PointsFor(itemId)
+            .Where(p => p.Timed && p.HasZone && _atlas.SpawnsOf(p.NodeId).Count > 0 && Shows(p.ClassJobId, p.Level, p.Unlock))
+            .SelectMany(p => p.Windows)
+            .Distinct()
+            .ToList();
+    }
+
+    public IReadOnlyCollection<uint> TimedNodesUp(uint itemId, DateTime utc)
+        => GatheringPlan.All(itemId, _source, _atlas, 0, utc)
+            .Where(t => t.Timed && Shows(t.ClassJobId, t.Level, t.Unlock))
+            .Select(t => t.NodeId)
+            .ToHashSet();
+
+    /// <summary>The node would show to this character: its level, and any tome or quest it waits on.</summary>
+    private bool Shows(uint classJobId, ushort level, GatheringUnlock? unlock)
+        => classJobId is not (GatherReadiness.Miner or GatherReadiness.Botanist)
+           || (GatherReadiness.Shows(LevelOf?.Invoke(classJobId) ?? int.MaxValue, level)
+               && (unlock is null || (Unlocked?.Invoke(unlock) ?? true)));
 
     public string WhyNot(uint itemId, uint territoryHint = 0)
     {
@@ -290,7 +323,7 @@ public sealed class OwnGatherer : IOwnGatherer
     public bool AtNode => _runner.State is GatherRunState.Opening or GatherRunState.Working or GatherRunState.Closing;
 
     public TimeSpan? UpFor(uint itemId, DateTime utc)
-        => EorzeaClock.Next(_source.WindowsFor(itemId), utc) is { Up: true } now ? now.Change : null;
+        => EorzeaClock.Next(WindowsShown(itemId), utc) is { Up: true } now ? now.Change : null;
 
     public string Status => _runner.State == GatherRunState.Faulted ? _runner.FailReason : _runner.Status;
 

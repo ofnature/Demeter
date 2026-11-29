@@ -280,6 +280,7 @@ public sealed class CompositeGatherer : IOwnGatherer
     public string? Lock(uint itemId) => For(itemId).Lock(itemId);
     public TimeSpan? WaitFor(uint itemId, DateTime utc) => For(itemId).WaitFor(itemId, utc);
     public TimeSpan? UpFor(uint itemId, DateTime utc) => For(itemId).UpFor(itemId, utc);
+    public IReadOnlyCollection<uint> TimedNodesUp(uint itemId, DateTime utc) => For(itemId).TimedNodesUp(itemId, utc);
 
     public bool Start(uint itemId, int count, int collectability, uint territoryHint = 0)
     {

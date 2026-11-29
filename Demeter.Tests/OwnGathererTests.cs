@@ -243,6 +243,42 @@ public class OwnGathererTests : IDisposable
     }
 
     [Fact]
+    public void A_timed_window_on_a_node_above_the_gatherers_level_is_not_counted_as_up()
+    {
+        // Fire Cluster for a Miner 61: its level 80 node's window read as up, the run could not
+        // start on it and dropped the item, with the level 50 node up again twenty minutes later.
+        var atlas = Atlas("""{ "31003": [ {"X":1,"Y":0,"Z":1} ], "31500": [ {"X":5,"Y":0,"Z":5} ] }""");
+        var source = new Source();
+        source.Points[14] =
+        [
+            new GatheringPointRef(31003, 156, 0, 50) { Timed = true, Windows = [new NodeWindow(0, 120)] },
+            new GatheringPointRef(31500, 814, 0, 80) { Timed = true, Windows = [new NodeWindow(240, 120)] },
+        ];
+        var world = new GatherWorldStub { TerritoryId = 129, CurrentClassJob = 16 };
+        var level = 61;
+        var own = new OwnGatherer(new GatherRunner(world, new Traveller(new FakeTravelWorld())), source, atlas, _ => { })
+        {
+            Enabled = true,
+            LevelOf = job => job == 16 ? level : 0,
+        };
+        static DateTime At(int etMinute) => DateTime.UnixEpoch.AddSeconds(etMinute * 175.0 / 60.0);
+
+        Assert.Equal(TimeSpan.Zero, own.WaitFor(14, At(30)));
+        Assert.NotNull(own.UpFor(14, At(30)));
+
+        // 04:30 ET: only the level 80 node is up. The wait is for the level 50 one, at 00:00.
+        Assert.Null(own.UpFor(14, At(270)));
+        Assert.Equal((1440 - 270) * 175.0 / 60.0, own.WaitFor(14, At(270))!.Value.TotalSeconds, precision: 0);
+        Assert.StartsWith("in ", own.Timer(14, At(270)));
+        Assert.Equal([31003u], own.TimedNodesUp(14, At(30)));
+        Assert.Empty(own.TimedNodesUp(14, At(270)));
+
+        level = 80;
+        Assert.Equal(TimeSpan.Zero, own.WaitFor(14, At(270)));
+        Assert.Equal([31500u], own.TimedNodesUp(14, At(270)));
+    }
+
+    [Fact]
     public void An_item_whose_nodes_wait_on_a_quest_names_the_quest()
     {
         var atlas = Atlas("""{ "33631": [ {"X":1,"Y":0,"Z":1} ] }""");

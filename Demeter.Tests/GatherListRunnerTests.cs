@@ -61,6 +61,10 @@ public class GatherListRunnerTests
         public Dictionary<uint, DateTime> WindowEnds { get; } = new();
         public TimeSpan? UpFor(uint itemId, DateTime utc)
             => WindowEnds.TryGetValue(itemId, out var end) && WaitFor(itemId, utc) == TimeSpan.Zero ? end - utc : null;
+        /// <summary>Item → the timed nodes it is on, up whenever the item is.</summary>
+        public Dictionary<uint, uint[]> Nodes { get; } = new();
+        public IReadOnlyCollection<uint> TimedNodesUp(uint itemId, DateTime utc)
+            => Nodes.TryGetValue(itemId, out var nodes) && WaitFor(itemId, utc) == TimeSpan.Zero ? nodes : [];
         public bool Cut(uint item) => WindowCloses.Contains(item);
         public bool AtNode { get; set; }
         public uint Gathering => Busy ? _item : 0;
@@ -214,6 +218,33 @@ public class GatherListRunnerTests
         Assert.Equal(GatherListRunState.Done, runner.State);
         Assert.Equal(3, own.Starts.Count);
         Assert.False(Assert.Single(runner.Outcomes).Reached);
+    }
+
+    /// <summary>
+    /// Mor Dhona's node carries all six clusters. Fire Cluster had it; Wind Cluster, on the same
+    /// node only, waits for the next window instead of walking its spots to find nothing. Earth
+    /// Cluster, up on a node of its own as well, still goes.
+    /// </summary>
+    [Fact]
+    public void A_timed_node_worked_for_one_item_is_not_walked_again_this_window_for_another_on_it()
+    {
+        var (runner, own, log) = Make();
+        foreach (var item in new uint[] { 14, 16, 17 })
+        {
+            own.UpAt[item] = own.Now;
+            own.WindowEnds[item] = own.Now.AddMinutes(8);
+            own.WindowCloses.Add(item);                                // one per node
+        }
+        own.Nodes[14] = [31003];
+        own.Nodes[16] = [31003];
+        own.Nodes[17] = [31003, 31015];
+
+        Assert.True(runner.Begin([List("clusters", (14, 99), (16, 99), (17, 99))]));
+        Run(runner, 30);
+
+        Assert.Equal([14u, 17u], own.Starts.Select(s => s.Item));
+        Assert.Contains("item 16: its node went with item 14's — waiting for its next window.", log);
+        Assert.StartsWith("Waiting for item", runner.Status);
     }
 
     private static void Run(GatherListRunner runner, int ticks = 500)

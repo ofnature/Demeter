@@ -1,6 +1,12 @@
 # Changelog
 
 <!-- LATEST-START -->
+## v0.1.16 — 2026-11-29
+
+- A timed item waits for its next window on a node this character can see. A window on a node above its level read as up, the run could not start on it and dropped the item, so a gather list of clusters ended ("Done — 0 of 4") with the next workable window minutes away: five times in an afternoon
+- A timed node worked for one item is not walked again in the same window for another item it carries. Mor Dhona's node carries all six clusters; once one had it, each of the others walked its three spots finding nothing, and each such window counted towards giving up on the item
+- When a node opens without the item it was gone to for, the log says what the node holds, once per node
+
 ## v0.1.15 — 2026-11-29
 
 - A node is not asked for while the character is still in the hop off the mount. The game refused it ("Unable to execute command while jumping") though the ask read as accepted, and with one ask per visit the run waited twelve seconds, left, and came straight back: 73 times in a night, and a one-spot timed node (Earth Cluster) lost its whole window that way

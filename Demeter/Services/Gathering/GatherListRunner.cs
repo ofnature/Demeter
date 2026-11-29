@@ -256,7 +256,10 @@ public sealed class GatherListRunner
             var short_ = _held(item) < target;
             // This window's node is spent, whatever came of it.
             if (_currentTimed && _gatherer.UpFor(item, _now()) is { } left)
+            {
                 _workedUntil[item] = _now() + left;
+                SpentWith(item, _now());
+            }
             if (_currentTimed && _held(item) > _heldAtStart)
                 _timedTries.Remove(item);
             // A timed node's window can close mid-run; the next one is another chance, a few times.
@@ -274,6 +277,29 @@ public sealed class GatherListRunner
             return;
         }
         Status = $"{_nameOf(item)} {_held(item)}/{target} — {_gatherer.Status}";
+    }
+
+    /// <summary>
+    /// The queued timed items whose only node up is the one just worked: it is gone for them too
+    /// until the window ends. Mor Dhona's node carries all six clusters; once Fire Cluster had it,
+    /// Wind, Earth and Lightning each walked its three spots finding nothing, and each such window
+    /// counted towards giving up on the item.
+    /// </summary>
+    private void SpentWith(uint item, DateTime now)
+    {
+        var spent = _gatherer.TimedNodesUp(item, now);
+        if (spent.Count == 0)
+            return;
+        foreach (var (other, _) in _queue)
+        {
+            if (other == item || (_workedUntil.TryGetValue(other, out var until) && until > now))
+                continue;
+            var up = _gatherer.TimedNodesUp(other, now);
+            if (up.Count == 0 || !up.All(spent.Contains) || _gatherer.UpFor(other, now) is not { } left)
+                continue;
+            _workedUntil[other] = now + left;
+            _log($"{_nameOf(other)}: its node went with {_nameOf(item)}'s — waiting for its next window.");
+        }
     }
 
     /// <summary>A queued timed item whose node can be gathered right now, or null.</summary>

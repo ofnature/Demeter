@@ -468,6 +468,14 @@ public sealed unsafe class GameGatherWorld : IGatherWorld
             if (slot is < 0 or >= SlotCount)
             {
                 _log($"Could not identify which of this node's {SlotCount} slots holds item {itemId}.");
+                // What the node holds instead, once per node: Heavensward's cluster nodes open
+                // without the cluster, and the log could not say what they had.
+                if (!_missDescribed)
+                {
+                    _missDescribed = true;
+                    _dumpedGatheringValues = false;
+                    DumpGatheringValuesOnce(window);
+                }
                 return false;
             }
 
@@ -692,7 +700,13 @@ public sealed unsafe class GameGatherWorld : IGatherWorld
     }
 
     /// <summary>A node is done with; the next one gets a fresh attempt at its slot.</summary>
-    public void ForgetSlotAttempts() => _slotFired.Clear();
+    public void ForgetSlotAttempts()
+    {
+        _slotFired.Clear();
+        _missDescribed = false;
+    }
+
+    private bool _missDescribed;
 
     /// <summary>
     /// Leave a node.
