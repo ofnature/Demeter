@@ -440,7 +440,10 @@ public sealed class DemeterPlugin : IDalamudPlugin
         {
             var id = message.LogMessageId;
             if (id == AmissLogMessage)
+            {
                 _session.Amiss();
+                _fishing.Amiss();
+            }
             else if (id == MissionCompleteLogMessage)
                 _session.MissionComplete();
             else if (CastRefusedLogMessages.TryGetValue(id, out var refused))

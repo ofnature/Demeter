@@ -103,6 +103,9 @@ public sealed class HoleApproach
 
     public bool Busy => State is not (HoleApproachState.Idle or HoleApproachState.Ready or HoleApproachState.Faulted);
 
+    /// <summary>Stand points the fish sensed something amiss at, this run: not gone back to.</summary>
+    private readonly List<StandPoint> _amiss = [];
+
     public void Begin(FishingHole hole, IReadOnlyList<StandPoint> recorded, HoleMemory memory)
     {
         _hole = hole;
@@ -110,6 +113,7 @@ public sealed class HoleApproach
         _stands = memory.Order(recorded);
         _index = 0;
         _tried = 0;
+        _amiss.Clear();
         FailReason = string.Empty;
         _stopWhenFree = false;
         if (_stands.Count == 0)
@@ -118,6 +122,33 @@ public sealed class HoleApproach
             return;
         }
         Enter(HoleApproachState.SwitchingJob);
+    }
+
+    /// <summary>
+    /// "The fish sense something amiss. Perhaps it is time to try another location": this stand
+    /// point is fished out for now, the hole is not. Go to another of the hole's stand points and
+    /// prove it as at the start, the line left in if <see cref="KeepFishing"/>. Nothing is held
+    /// against the spot. False, with nothing done, when every stand point has been fished out.
+    /// </summary>
+    public bool MoveOn()
+    {
+        if (_hole is null || Stand is not { } here)
+            return false;
+        _amiss.Add(here);
+        for (var step = 1; step < _stands.Count; step++)
+        {
+            var next = (_index + step) % _stands.Count;
+            if (_amiss.Exists(a => a.SameAs(_stands[next])))
+                continue;
+            _world.Log($"{_hole.Name}: the fish sense something amiss at stand point {_index + 1} — moving to stand point {next + 1} of {_stands.Count}.");
+            _index = next;
+            _tried = 0;
+            FailReason = string.Empty;
+            _stopWhenFree = false;
+            Enter(HoleApproachState.SwitchingJob);
+            return true;
+        }
+        return false;
     }
 
     public void Cancel()

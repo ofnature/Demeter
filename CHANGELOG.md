@@ -1,6 +1,10 @@
 # Changelog
 
 <!-- LATEST-START -->
+## v0.1.17 — 2026-11-29
+
+- When the fish sense something amiss, fishing a hole moves to another of its stand points and carries on: the cast in hand is let finish, the line comes in, and the new spot is proven with a test cast. It used to keep casting where nothing more would bite. With no other stand point left, the run ends and says so
+
 ## v0.1.16 — 2026-11-29
 
 - A timed item waits for its next window on a node this character can see. A window on a node above its level read as up, the run could not start on it and dropped the item, so a gather list of clusters ended ("Done — 0 of 4") with the next workable window minutes away: five times in an afternoon

@@ -161,6 +161,7 @@ public sealed class FishingRun
         _lineInSeen = false;
         FailReason = string.Empty;
         _stopAfterCast = false;
+        _amiss = false;
         if (target.IsSpearfish || target.IsOcean)
         {
             Fault($"{Name(target.Id)} is {(target.IsSpearfish ? "spearfished" : "an ocean voyage catch")} — not fished from a hole");
@@ -224,6 +225,22 @@ public sealed class FishingRun
             if (!_approach.Busy)
                 StoppedOnTheWay();
         }
+    }
+
+    /// <summary>Set by <see cref="Amiss"/>: once this cast is over, the run moves to another stand point.</summary>
+    private bool _amiss;
+
+    /// <summary>
+    /// The game said "the fish sense something amiss" (LogMessage 3516): nothing more bites from
+    /// this spot. The cast in hand is let finish, then the line comes in and the run goes on from
+    /// another stand point of the hole — or ends, when there is none left.
+    /// </summary>
+    public void Amiss()
+    {
+        if (State != FishingRunState.Fishing || _amiss)
+            return;
+        _amiss = true;
+        _world.Log("The fish sense something amiss — moving to another stand point after this cast.");
     }
 
     private void StoppedOnTheWay()
@@ -386,9 +403,36 @@ public sealed class FishingRun
                     Finish($"Stopped after the cast, as asked — {Math.Max(0, Gathered)} of {_wanted} caught.");
                     return;
                 }
+                if (_amiss)
+                {
+                    MoveOn(now, state);
+                    return;
+                }
                 NextCast(now, immediate, path, why);
                 break;
         }
+    }
+
+    /// <summary>The rod away, then to another stand point; with none left, the run ends.</summary>
+    private void MoveOn(DateTime now, FishState state)
+    {
+        if (state != FishState.None)
+        {
+            _lastAction = now;
+            Status = "The fish sense something amiss: reeling in.";
+            _world.UseAction(Quit);
+            return;
+        }
+        _amiss = false;
+        _mooching = 0;
+        if (!_approach.MoveOn())
+        {
+            Finish($"The fish sense something amiss at every stand point of {_hole!.Name} tried — {Math.Max(0, Gathered)} of {_wanted} caught.");
+            return;
+        }
+        State = FishingRunState.Approaching;
+        Status = _approach.Status;
+        _phaseStart = now;
     }
 
     /// <summary>Mooch when the last catch is next on the road; else the road's bait on, and cast.</summary>

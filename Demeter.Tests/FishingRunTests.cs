@@ -289,7 +289,12 @@ public class FishingRunTests
         public TravelStatus Status { get; private set; }
         public string FailReason => string.Empty;
         public TravelFailure Failure => TravelFailure.None;
-        public void Begin(uint territoryId, Vector3 to, bool fly, bool land, float stopDistance = Traveller.PointStop, bool teleport = true) => Status = TravelStatus.Running;
+        public List<Vector3> Destinations { get; } = [];
+        public void Begin(uint territoryId, Vector3 to, bool fly, bool land, float stopDistance = Traveller.PointStop, bool teleport = true)
+        {
+            Destinations.Add(to);
+            Status = TravelStatus.Running;
+        }
         public TravelStatus Tick() => Status = TravelStatus.Done;
         public void Cancel() => Status = TravelStatus.Idle;
     }
@@ -402,6 +407,67 @@ public class FishingRunTests
 
         Assert.Equal([Predator, Predator, Target], pond.Hooked);
         Assert.Contains(pond.Logged, m => m.Contains("Landed item " + Predator));
+    }
+
+    /// <summary>A run at a hole with these stand points, the travel kept to see where it went.</summary>
+    private static (FishingRun Run, Pond Pond, Here Travel) AtStands(FishInfo target, params StandPoint[] stands)
+    {
+        var pond = new Pond();
+        pond.Bag[Bait] = 50;
+        var travel = new Here();
+        var holes = new FishingHoles([new HoleRecords { Id = Hole.Id, Stands = [.. stands], Bites = [.. Bites] }]);
+        var run = new FishingRun(pond, new HoleApproach(pond, travel, () => { }), new FishCatalog([target]), holes, _ => true,
+            _ => [(1u, 100)], id => $"item {id}");
+        return (run, pond, travel);
+    }
+
+    private static void RunUntil(FishingRun run, Pond pond, Func<bool> until)
+    {
+        for (var i = 0; i < 2000 && !until(); i++)
+        {
+            run.Tick();
+            pond.Advance(0.5);
+        }
+    }
+
+    [Fact]
+    public void Fish_sensing_something_amiss_moves_the_run_to_another_stand_point_of_the_hole()
+    {
+        // The roommate fished a hole until the game said so, and the run kept casting at the spot.
+        var target = Fish(Target, "Legendary", Bait);
+        var (first, second) = (new StandPoint { X = 1 }, new StandPoint { X = 20 });
+        var (run, pond, travel) = AtStands(target, first, second);
+        pond.Script[Bait] = new([(Target, 17), (Target, 16)]);
+        pond.Tugs[Target] = Tug.Heavy;
+
+        run.Begin(target, 2, Hole, [first, second], new HoleMemory());
+        RunUntil(run, pond, () => pond.Hooked.Count == 1);
+        run.Amiss();
+        Assert.Equal(FishingRunState.Done, Run(run, pond));
+
+        Assert.Equal([first.Position, second.Position], travel.Destinations);
+        Assert.Contains(pond.Logged, m => m.Contains("moving to stand point 2 of 2"));
+        Assert.Equal(2, pond.Bag[Target]);
+    }
+
+    [Fact]
+    public void Fish_sensing_something_amiss_with_no_other_stand_point_ends_the_run_and_says_so()
+    {
+        var target = Fish(Target, "Legendary", Bait);
+        var only = new StandPoint { X = 1 };
+        var (run, pond, travel) = AtStands(target, only);
+        pond.Script[Bait] = new([(Target, 17), (Target, 16)]);
+        pond.Tugs[Target] = Tug.Heavy;
+
+        run.Begin(target, 2, Hole, [only], new HoleMemory());
+        RunUntil(run, pond, () => pond.Hooked.Count == 1);
+        run.Amiss();
+        Assert.Equal(FishingRunState.Done, Run(run, pond));
+
+        Assert.Single(travel.Destinations);
+        Assert.Equal(1, pond.Bag[Target]);
+        Assert.Contains(pond.Logged, m => m.Contains("amiss at every stand point of Test Pool tried — 1 of 2 caught"));
+        Assert.Equal(FishState.None, pond.State);
     }
 
     [Fact]
