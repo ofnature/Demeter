@@ -14,6 +14,12 @@ public interface IGatherWorld
     Vector3 PlayerPosition { get; }
     bool IsOccupied { get; }
 
+    /// <summary>
+    /// In the air off a jump, the hop off the mount included. The game refuses a node then ("Unable
+    /// to execute command while jumping") though the interact reads as accepted.
+    /// </summary>
+    bool IsJumping => false;
+
     /// <summary>The class being played. A node is worked as a Miner or a Botanist and no one else.</summary>
     uint CurrentClassJob { get; }
 
@@ -637,7 +643,7 @@ public sealed class GatherRunner
             }
             return false;
         }
-        if (_world.IsOccupied || now - _truthPressed < TruthRetry)
+        if (_world.IsOccupied || _world.IsJumping || now - _truthPressed < TruthRetry)
             return false;
         if (_world.UseAction(action))
             _truthPressed = now;
@@ -810,7 +816,7 @@ public sealed class GatherRunner
             return;
         }
 
-        if (_world.IsOccupied || _world.UtcNow - _lastAction < OpenRetry)
+        if (_world.IsOccupied || _world.IsJumping || _world.UtcNow - _lastAction < OpenRetry)
             return;
 
         if (_opens >= MaxOpens)

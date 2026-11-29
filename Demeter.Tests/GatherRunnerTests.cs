@@ -13,6 +13,7 @@ public class GatherRunnerTests
         public uint TerritoryId { get; set; } = 1187;
         public Vector3 PlayerPosition { get; set; }
         public bool IsOccupied { get; set; }
+        public bool IsJumping { get; set; }
         public List<string> Log { get; } = [];
         public uint CurrentClassJob { get; set; } = 16;
         public HashSet<uint> HasGearsetFor { get; } = [16, 17];
@@ -582,6 +583,24 @@ public class GatherRunnerTests
     }
 
     [Fact]
+    public void A_node_is_not_asked_while_the_character_is_still_jumping_off_the_mount()
+    {
+        // "Unable to execute command while jumping": the node asked for straight after the
+        // dismount, the one ask spent, twelve seconds lost, 73 times in a night.
+        var target = Target(new Vector3(10, 0, 10));
+        var (runner, world) = Ready(target);
+        world.IsJumping = true;
+        runner.Begin(target, count: 1, minimumCollectability: 0);
+
+        for (var i = 0; i < 6; i++) { runner.Tick(); world.Advance(0.5); }
+        Assert.Equal(0, world.Interacts);
+
+        world.IsJumping = false;
+        for (var i = 0; i < 6 && world.Interacts == 0; i++) { runner.Tick(); world.Advance(0.5); }
+        Assert.Equal(1, world.Interacts);
+    }
+
+    [Fact]
     public void A_class_with_no_gearset_waits_while_one_is_saved_however_long_it_takes()
     {
         var target = Target(new Vector3(10, 0, 10)) with { ClassJobId = 17 };
@@ -628,6 +647,23 @@ public class GatherRunnerTests
         Assert.Equal(1, world.Actions.Count(a => a == 221));   // a toggle: pressed twice it is off again
         Assert.True(world.Dismounts > 0, "pressed from the saddle");
         Assert.Contains(world.Log, l => l.Contains("Truth of Forests is off"));
+    }
+
+    [Fact]
+    public void Truth_is_not_pressed_while_the_character_is_jumping()
+    {
+        // "Can't use this while jumping": pressed the moment the dismount let go, mid-hop.
+        var target = Target(new Vector3(10, 0, 10)) with { ClassJobId = 17 };
+        var (runner, world) = Ready(target);
+        world.Statuses.Clear();
+        world.IsJumping = true;
+        runner.Begin(target, count: 1, minimumCollectability: 0);
+        for (var i = 0; i < 4; i++) { runner.Tick(); world.Advance(0.5); }
+        Assert.DoesNotContain(221u, world.Actions);
+
+        world.IsJumping = false;
+        for (var i = 0; i < 4 && !world.HasStatus(221); i++) { runner.Tick(); world.Advance(0.5); }
+        Assert.True(world.HasStatus(221));
     }
 
     [Fact]

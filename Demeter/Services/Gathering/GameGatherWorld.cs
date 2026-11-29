@@ -92,6 +92,7 @@ public sealed unsafe class GameGatherWorld : IGatherWorld
     public Vector3 PlayerPosition => _objectTable.LocalPlayer?.Position ?? Vector3.Zero;
 
     public bool IsOccupied => _steps.IsOccupied;
+    public bool IsJumping => _steps.IsJumping;
 
     public uint CurrentClassJob => _steps.CurrentClassJob;
 

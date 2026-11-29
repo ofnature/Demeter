@@ -93,6 +93,8 @@ public sealed unsafe class GameBasics : ITravelWorld, IRepairWorld, IAbilityStat
            || _condition[ConditionFlag.WatchingCutscene]
            || _condition[ConditionFlag.WatchingCutscene78];
 
+    public bool IsJumping => _condition[ConditionFlag.Jumping] || _condition[ConditionFlag.Jumping61];
+
     public bool IsTravelBusy
         => _lifestream.IsBusy
            || _condition[ConditionFlag.BetweenAreas]

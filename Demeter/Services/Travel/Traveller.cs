@@ -557,7 +557,7 @@ public sealed class Traveller : ITravel
             Enter(Phase.Move); // mounted, or long enough — walking is always an option
             return;
         }
-        if (_world.IsReady && !_world.InCombat && now - _lastMountTry >= MountRetry)
+        if (_world.IsReady && !_world.InCombat && !_world.IsJumping && now - _lastMountTry >= MountRetry)
         {
             _lastMountTry = now;
             _world.Mount();

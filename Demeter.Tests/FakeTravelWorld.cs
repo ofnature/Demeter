@@ -18,6 +18,7 @@ public sealed class FakeTravelWorld : ITravelWorld
     public bool IsOccupied { get; set; }
     public bool IsTravelBusy { get; set; }
     public bool InCombat { get; set; }
+    public bool IsJumping { get; set; }
     public bool IsDead { get; set; }
     public bool DaedalusDisabledByUser { get; set; }
     public bool IsMounted { get; set; }

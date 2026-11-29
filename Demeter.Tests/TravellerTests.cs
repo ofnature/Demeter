@@ -241,6 +241,20 @@ public class TravellerTests
     }
 
     [Fact]
+    public void The_mount_is_not_called_mid_jump()
+    {
+        var world = new FakeTravelWorld { CanFlyHere = false, ArriveOnMove = true, IsJumping = true };
+        var travel = new Traveller(world);
+        travel.Begin(1187, Node, fly: true, land: false);
+        for (var i = 0; i < 4; i++) { travel.Tick(); world.Advance(0.5); }
+        Assert.DoesNotContain("Mount", world.Calls);
+
+        world.IsJumping = false;
+        Assert.Equal(TravelStatus.Done, Run(travel, world));
+        Assert.Contains("Mount", world.Calls);
+    }
+
+    [Fact]
     public void A_short_leg_is_walked_without_mounting()
     {
         var world = new FakeTravelWorld { ArriveOnMove = true, PlayerPosition = Node + new Vector3(10, 0, 0) };

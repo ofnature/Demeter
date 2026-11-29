@@ -29,6 +29,9 @@ public interface ITravelWorld
     /// <summary>A cutscene, a conversation or a menu owns the character.</summary>
     bool IsOccupied { get; }
 
+    /// <summary>In the air off a jump, the hop off the mount included: the mount will not come then.</summary>
+    bool IsJumping => false;
+
     /// <summary>A teleport cast, a zone load, or Lifestream at work.</summary>
     bool IsTravelBusy { get; }
     bool InCombat { get; }

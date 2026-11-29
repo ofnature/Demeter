@@ -1,6 +1,11 @@
 # Changelog
 
 <!-- LATEST-START -->
+## v0.1.15 — 2026-11-29
+
+- A node is not asked for while the character is still in the hop off the mount. The game refused it ("Unable to execute command while jumping") though the ask read as accepted, and with one ask per visit the run waited twelve seconds, left, and came straight back: 73 times in a night, and a one-spot timed node (Earth Cluster) lost its whole window that way
+- Truth of Mountains or Truth of Forests, and the mount for a ride on the ground, are not pressed mid-jump either ("can't use this while jumping")
+
 ## v0.1.14 — 2026-11-28
 
 - A character still in the air beside a node is always landed by the travel code, which flies to a floor beside the node when the descent will not come down. After a spot was given up mid-hover, each next stop only pressed dismount for twelve seconds and moved on, and the character hung over the node until it was dismounted by hand
