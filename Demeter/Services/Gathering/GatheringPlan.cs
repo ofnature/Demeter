@@ -9,9 +9,13 @@ namespace Demeter.Services.Gathering;
 /// <param name="Spawns">Every spot the node appears at, in the order they should be tried.</param>
 /// <param name="Timed">An unspoiled or ephemeral node: one node, up only in its window, gone once worked.</param>
 /// <param name="Unlock">A folklore tome or quest the node waits on before it shows.</param>
+/// <param name="Hidden">
+/// A hidden item: the node only sometimes shows its row, and Luck of the Mountaineer or Pioneer
+/// brings it out when it does not.
+/// </param>
 public sealed record GatheringTarget(
     uint ItemId, uint NodeId, uint TerritoryId, uint ClassJobId, ushort Level, IReadOnlyList<Vector3> Spawns, bool Timed = false,
-    GatheringUnlock? Unlock = null);
+    GatheringUnlock? Unlock = null, bool Hidden = false);
 
 /// <summary>
 /// Turns "I need this item" into "stand here, as this class".
@@ -46,6 +50,7 @@ public static class GatheringPlan
     public static IReadOnlyList<GatheringTarget> All(uint itemId, IGatheringSource source, NodeAtlas atlas, uint territoryHint = 0, System.DateTime? now = null)
     {
         var targets = new List<GatheringTarget>();
+        var hidden = source.IsHidden(itemId);
         foreach (var point in source.PointsFor(itemId))
         {
             var territory = point.HasZone ? point.TerritoryId : territoryHint;
@@ -56,7 +61,7 @@ public static class GatheringPlan
             var spawns = atlas.SpawnsOf(point.NodeId);
             if (spawns.Count == 0)
                 continue;
-            targets.Add(new GatheringTarget(itemId, point.NodeId, territory, point.ClassJobId, point.Level, spawns, point.Timed, point.Unlock));
+            targets.Add(new GatheringTarget(itemId, point.NodeId, territory, point.ClassJobId, point.Level, spawns, point.Timed, point.Unlock, hidden));
         }
 
         return targets

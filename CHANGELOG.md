@@ -1,6 +1,10 @@
 # Changelog
 
 <!-- LATEST-START -->
+## v0.1.18 — 2026-12-05
+
+- Hidden items are gathered. Mythrite Ore at Gorgagne Holding only sometimes shows on its node; when it does not, Luck of the Mountaineer (or of the Pioneer, for a Botanist's item) is pressed once, before anything is gathered, to bring it out. The run used to spend the node on its other ores, go round its one spot twice and give the item up. When the item is already showing no GP is spent; when Luck is not learned or the GP is short, the log says so
+
 ## v0.1.17 — 2026-11-29
 
 - When the fish sense something amiss, fishing a hole moves to another of its stand points and carries on: the cast in hand is let finish, the line comes in, and the new spot is proven with a test cast. It used to keep casting where nothing more would bite. With no other stand point left, the run ends and says so

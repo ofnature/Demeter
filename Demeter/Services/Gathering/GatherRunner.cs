@@ -174,6 +174,15 @@ public sealed class GatherRunner
     /// </summary>
     private const uint TruthOfForests = 221, TruthOfForestsStatus = 221;
     private const uint TruthOfMountains = 238, TruthOfMountainsStatus = 222;
+    /// <summary>
+    /// Luck of the Mountaineer and Luck of the Pioneer: reveal a node's hidden item. The node shows
+    /// it by itself only some of the time, so this is pressed once a node, and only when the row
+    /// is not already there.
+    /// </summary>
+    private const uint LuckOfTheMountaineer = 4081, LuckOfThePioneer = 4095;
+    private const int LuckCost = 200;
+    private bool _luckPressed;
+
     private static readonly TimeSpan TruthRetry = TimeSpan.FromSeconds(2.5);
     private static readonly TimeSpan TruthWait = TimeSpan.FromSeconds(12);
     private DateTime _truthSince, _truthPressed;
@@ -363,6 +372,41 @@ public sealed class GatherRunner
 
     /// <summary>Only timed nodes: one node, somewhere among its spots, and gone once worked.</summary>
     private bool _timedOnly;
+
+    /// <summary>
+    /// The item is a hidden one and its row is not showing: press Luck to bring it out, once a node,
+    /// before anything else on the node is touched. True when pressed — the row is looked for again
+    /// once it has played. False when the item is not hidden, Luck was already tried here, or it
+    /// cannot be used, which is said; the node is then spent as any node without the item is.
+    /// </summary>
+    private bool RevealHidden()
+    {
+        if (_target is not { Hidden: true } || _luckPressed || _fallback is not null || _plainPressed)
+            return false;
+        _luckPressed = true;
+        var (luck, name) = _target.ClassJobId == GatheringAbilities.Botanist
+            ? (LuckOfThePioneer, "Luck of the Pioneer")
+            : (LuckOfTheMountaineer, "Luck of the Mountaineer");
+        if (_world.WhyCannotUse(luck) is { } why)
+        {
+            _world.Log($"Item {_itemId} is hidden on node {_currentNode} and not showing — {name} would reveal it, but {why}.");
+            return false;
+        }
+        if (_world.Gp < LuckCost)
+        {
+            _world.Log($"Item {_itemId} is hidden on node {_currentNode} and not showing — {name} would reveal it, but it needs {LuckCost} GP and there are {_world.Gp}.");
+            return false;
+        }
+        _lastAction = _world.UtcNow;
+        if (!_world.UseAction(luck))
+        {
+            _world.Log($"{name} was refused on node {_currentNode} — item {_itemId} stays hidden.");
+            return false;
+        }
+        _world.Log($"Node {_currentNode}: item {_itemId} is hidden and not showing — {name}.");
+        Status = $"Node {_currentNode}: {name} to reveal item {_itemId}.";
+        return true;
+    }
 
     private bool TryFallback()
     {
@@ -927,6 +971,7 @@ public sealed class GatherRunner
                 _plainPressed = false;
                 _plainPressTook = false;
                 _yieldAsked = false;
+                _luckPressed = false;
                 _world.ForgetSlotAttempts();
                 _fallback = null;
                 Enter(GatherRunState.Opening);
@@ -1063,6 +1108,10 @@ public sealed class GatherRunner
                         ? $"Node {_currentNode}: item {_itemId} is gone — gathering item {spare} with what is left."
                         : $"Node {_currentNode}: {Gathered} of {_wanted} gathered.";
             }
+            else if (RevealHidden())
+            {
+                // Luck is playing; the row is looked for again once it has.
+            }
             else if (TryFallback())
             {
                 _plainPressed = true;
@@ -1099,6 +1148,10 @@ public sealed class GatherRunner
         _lastAction = _world.UtcNow;
         if (_world.SelectSlotFor(_itemId))
             _slotChosenAt = _world.UtcNow;
+        else if (RevealHidden())
+        {
+            // Luck is playing; the row is looked for again once it has.
+        }
         else if (TryFallback())
         {
             _plainPressed = true;
@@ -1292,6 +1345,7 @@ public sealed class GatherRunner
         _plainPressed = false;
         _plainPressTook = false;
         _yieldAsked = false;
+        _luckPressed = false;
         _revisit = false;
         _spentAt = default;
         _world.ForgetSlotAttempts();

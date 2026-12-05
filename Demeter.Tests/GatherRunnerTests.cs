@@ -151,6 +151,8 @@ public class GatherRunnerTests
 
         /// <summary>What the node offers; null means whatever is asked for.</summary>
         public HashSet<uint>? Offers { get; set; }
+        /// <summary>A hidden item's row, which Luck adds to <see cref="Offers"/>.</summary>
+        public uint? HiddenRow { get; set; }
         public IReadOnlyList<uint> NodeItems => ItemListOpen && Offers is { } o ? o.ToList() : [];
         public List<uint> Pressed { get; } = [];
 
@@ -217,6 +219,13 @@ public class GatherRunnerTests
                 Gp -= 200;
                 _nextBonus += 5;
                 Statuses.Add(1802);
+                return true;
+            }
+            if (actionId is 4081 or 4095) // Luck of the Mountaineer, Luck of the Pioneer
+            {
+                Gp -= 200;
+                if (HiddenRow is { } row) Offers?.Add(row);
+                _actionLeft = 1;
                 return true;
             }
             if (actionId is 222 or 224 or 239 or 241) // Blessed Harvest, King's Yield, and their IIs
@@ -387,6 +396,67 @@ public class GatherRunnerTests
         Assert.Equal(44850u, world.Pressed[0]);
         Assert.Equal(5, world.Pressed.Count(p => p == 10335));        // the node's other five attempts
         Assert.Contains(world.Log, m => m.Contains("spending the rest of it on item 10335"));
+    }
+
+    /// <summary>
+    /// Mythrite Ore at Gorgagne Holding: a hidden item, its row only sometimes on the node. Not
+    /// showing, Luck of the Mountaineer brings it out before anything is gathered — the run used to
+    /// spend the node on its other ores, go round its one spot twice and give the item up.
+    /// </summary>
+    [Fact]
+    public void A_hidden_item_not_showing_is_revealed_with_luck_and_gathered()
+    {
+        var target = Target(new Vector3(10, 0, 10)) with { Hidden = true };
+        var (runner, world) = Ready(target);
+        world.PlainNode = true;
+        world.Integrity = 4;
+        world.Gp = 600;
+        world.Offers = [12551, 12559];
+        world.HiddenRow = 44850;
+        runner.Begin(target, count: 4, minimumCollectability: 0);
+        Run(runner, world);
+
+        Assert.Equal(GatherRunState.Done, runner.State);
+        Assert.Equal(1, world.Actions.Count(a => a == 4081));
+        Assert.Equal(4, world.Held);
+        Assert.DoesNotContain(world.Pressed, p => p != 44850);         // nothing spent on the other ores
+        Assert.Contains(world.Log, m => m.Contains("Luck of the Mountaineer"));
+    }
+
+    [Fact]
+    public void A_hidden_item_already_showing_is_gathered_without_luck()
+    {
+        var target = Target(new Vector3(10, 0, 10)) with { Hidden = true };
+        var (runner, world) = Ready(target);
+        world.PlainNode = true;
+        world.Integrity = 4;
+        world.Gp = 600;
+        world.Offers = [12551, 12559, 44850];
+        runner.Begin(target, count: 4, minimumCollectability: 0);
+        Run(runner, world);
+
+        Assert.Equal(GatherRunState.Done, runner.State);
+        Assert.DoesNotContain(4081u, world.Actions);
+        Assert.Equal(600, world.Gp);
+    }
+
+    [Fact]
+    public void A_hidden_item_with_no_luck_learned_says_so_and_spends_the_node_as_before()
+    {
+        var target = Target(new Vector3(10, 0, 10)) with { Hidden = true };
+        var (runner, world) = Ready(target);
+        world.PlainNode = true;
+        world.Integrity = 4;
+        world.Gp = 600;
+        world.Offers = [12551];
+        world.HiddenRow = 44850;
+        world.Unlearned[4081] = "needs Lv 55";
+        runner.Begin(target, count: 4, minimumCollectability: 0);
+        for (var i = 0; i < 20 && world.Pressed.Count < 1; i++) { runner.Tick(); world.Advance(1.5); }
+
+        Assert.DoesNotContain(4081u, world.Actions);
+        Assert.Contains(world.Log, m => m.Contains("Luck of the Mountaineer would reveal it, but needs Lv 55"));
+        Assert.Equal(12551u, world.Pressed[0]);
     }
 
     /// <summary>A timed node's spots are looked at once: nothing up at any of them means it was worked this window.</summary>

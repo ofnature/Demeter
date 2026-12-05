@@ -18,6 +18,8 @@ public class GatheringPlanTests : IDisposable
         public GatheringOrigin? For(uint itemId) => null;
         public IReadOnlyList<uint> BasesFor(uint itemId) => [];
         public IReadOnlyList<GatheringPointRef> PointsFor(uint itemId) => Points;
+        public HashSet<uint> Hidden { get; } = [];
+        public bool IsHidden(uint itemId) => Hidden.Contains(itemId);
     }
 
     /// <summary>An atlas file in GatherBuddy's own shape, so the reader is exercised as it will be.</summary>
@@ -63,6 +65,19 @@ public class GatheringPlanTests : IDisposable
         Assert.Single(GatheringPlan.All(7763, source, atlas, now: At(7)));
         Assert.Empty(GatheringPlan.All(7763, source, atlas, now: At(12)));
         Assert.Empty(GatheringPlan.All(7763, source, atlas));
+    }
+
+    /// <summary>Mythrite Ore: hidden, so the runner knows to reach for Luck when its row is not up.</summary>
+    [Fact]
+    public void A_hidden_item_s_targets_say_so()
+    {
+        var source = new Source();
+        source.Points.Add(new GatheringPointRef(31316, 397, 0, 55));
+        var atlas = Atlas("""{ "31316": [ {"X": 526.3, "Y": 166.3, "Z": -533.9} ] }""");
+
+        Assert.False(GatheringPlan.All(12534, source, atlas).Single().Hidden);
+        source.Hidden.Add(12534);
+        Assert.True(GatheringPlan.All(12534, source, atlas).Single().Hidden);
     }
 
     [Fact]

@@ -115,6 +115,12 @@ public interface IGatheringSource
     IReadOnlyList<GatheringPointRef> PointsFor(uint itemId);
 
     /// <summary>
+    /// A hidden item (<c>GatheringItem.IsHidden</c>): its node shows the row only some of the time,
+    /// and Luck of the Mountaineer or Pioneer reveals it. Mythrite Ore at Gorgagne Holding is one.
+    /// </summary>
+    bool IsHidden(uint itemId) => false;
+
+    /// <summary>
     /// When an item that only grows on timed nodes can be gathered, in Eorzea time. Empty when an
     /// always-there node yields it too — then there is nothing to wait for.
     ///
@@ -328,6 +334,26 @@ public sealed class GatheringSource : IGatheringSource
 
         _pointsCache[itemId] = points;
         return points;
+    }
+
+    private readonly Dictionary<uint, bool> _hiddenCache = new();
+
+    public bool IsHidden(uint itemId)
+    {
+        if (_hiddenCache.TryGetValue(itemId, out var cached)) return cached;
+
+        var hidden = false;
+        try
+        {
+            hidden = _data.GetExcelSheet<GatheringItem>().Any(g => g.Item.RowId == itemId && g.IsHidden);
+        }
+        catch (Exception ex)
+        {
+            _log?.Invoke($"Whether item {itemId} is hidden could not be read: {ex.Message}");
+        }
+
+        _hiddenCache[itemId] = hidden;
+        return hidden;
     }
 
     private GatheringOrigin? FromGatheringItem(uint gatheringItemId)
