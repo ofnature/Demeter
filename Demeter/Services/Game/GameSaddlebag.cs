@@ -1,21 +1,16 @@
 using System;
 using System.Collections.Generic;
-using Dalamud.Memory;
 using Dalamud.Plugin.Services;
 using Demeter.Services.Fishing;
 using FFXIVClientStructs.FFXIV.Client.Game;
 using FFXIVClientStructs.FFXIV.Client.UI;
-using FFXIVClientStructs.FFXIV.Client.UI.Agent;
 using FFXIVClientStructs.FFXIV.Component.GUI;
 
 namespace Demeter.Services.Game;
 
 /// <summary>
-/// The real <see cref="ISaddlebagWorld"/>. The item menu is driven the way Charon's
-/// <c>InventoryContextMenu</c> drives it (the user's own code, proven live there):
-/// <c>AgentInventoryContext.OpenForItemSlot</c>, the entries in the context addon's own values
-/// (count at [0], entry i's text at [i + 8]), and a click of callback (0, i, 0). The entry is found
-/// by the Addon sheet's text, so in any client language.
+/// The real <see cref="ISaddlebagWorld"/>: /saddlebag opens it, and each stack comes out through its
+/// item menu's "Remove All from Saddlebag" (<see cref="ItemMenu"/>).
 /// </summary>
 public sealed unsafe class GameSaddlebag : ISaddlebagWorld
 {
@@ -34,7 +29,6 @@ public sealed unsafe class GameSaddlebag : ISaddlebagWorld
     private readonly IGameGui _gameGui;
     private readonly IDataManager _data;
     private readonly Action<string> _log;
-    private string? _removeAll;
 
     public GameSaddlebag(GameBasics basics, IGameGui gameGui, IDataManager data, Action<string> log)
     {
@@ -123,16 +117,8 @@ public sealed unsafe class GameSaddlebag : ISaddlebagWorld
     {
         try
         {
-            // Owned by the inventory window, as Charon does it (proven live): opening the saddlebag
-            // opens the inventory beside it.
-            var agent = AgentInventoryContext.Instance();
-            var inventory = AgentModule.Instance()->GetAgentByInternalId(AgentId.Inventory);
             var window = Window();
-            if (agent == null || inventory == null || window == null)
-                return false;
-            var owner = inventory->GetAddonId();
-            agent->OpenForItemSlot((InventoryType)stack.Container, stack.Slot, 0, owner != 0 ? owner : window->Id);
-            return true;
+            return window != null && ItemMenu.Open(stack.Container, stack.Slot, window->Id);
         }
         catch (Exception ex)
         {
@@ -143,43 +129,9 @@ public sealed unsafe class GameSaddlebag : ISaddlebagWorld
 
     public SaddleClick ClickRemoveAll()
     {
-        _removeAll ??= _data.GetExcelSheet<Lumina.Excel.Sheets.Addon>().GetRowOrDefault(RemoveAllTextRow)?.Text.ExtractText() ?? string.Empty;
-        if (_removeAll.Length == 0)
-            return SaddleClick.Missing;
         try
         {
-            var agent = AgentInventoryContext.Instance();
-            if (agent == null || !agent->AgentInterface.IsAgentActive())
-                return SaddleClick.NotReady;
-            var id = agent->AgentInterface.GetAddonId();
-            var menu = id == 0 ? null : RaptureAtkUnitManager.Instance()->GetAddonById((ushort)id);
-            if (menu == null || !menu->IsVisible)
-                return SaddleClick.NotReady;
-
-            var count = menu->AtkValuesCount > 0 ? (int)menu->AtkValues[0].UInt : 0;
-            var seen = new List<string>();
-            var clicked = false;
-            var values = stackalloc AtkValue[3];
-            for (var i = 0; i < count && i + 8 < menu->AtkValuesCount && !clicked; i++)
-            {
-                var value = menu->AtkValues[i + 8];
-                if (value.Type is not (AtkValueType.String or AtkValueType.ManagedString))
-                    continue;
-                var text = MemoryHelper.ReadSeStringNullTerminated((nint)value.String.Value).TextValue;
-                seen.Add(text);
-                if (!string.Equals(text, _removeAll, StringComparison.Ordinal))
-                    continue;
-                values[0].SetInt(0);
-                values[1].SetInt(i);
-                values[2].SetUInt(0);
-                menu->FireCallback(3, values, true);
-                clicked = true;
-            }
-            if (!clicked)
-                _log($"The saddlebag item's menu has no \"{_removeAll}\": {string.Join(" / ", seen)}");
-            agent->AgentInterface.Hide();
-            menu->Close(false);
-            return clicked ? SaddleClick.Clicked : SaddleClick.Missing;
+            return ItemMenu.Click(_data, RemoveAllTextRow, _log);
         }
         catch (Exception ex)
         {

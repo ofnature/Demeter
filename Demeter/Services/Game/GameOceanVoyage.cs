@@ -37,6 +37,7 @@ public sealed unsafe class GameOceanVoyage : IOceanVoyageSource
             (VoyageStatus)(int)voyage->Status,
             voyage->SpectralCurrentActive,
             spot?.SpotMain.RowId ?? 0,
-            spot?.SpotSub.RowId ?? 0);
+            spot?.SpotSub.RowId ?? 0,
+            route is { } t && zone >= 0 && zone < t.Time.Count ? t.Time[zone].ValueNullable?.TimeOfDay ?? 0 : 0);
     }
 }

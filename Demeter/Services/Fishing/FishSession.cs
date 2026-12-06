@@ -26,6 +26,12 @@ public sealed class FishSessionRequest
     public double TimeBudgetSeconds { get; set; }
 
     public FishPaceRequest? Pace { get; set; }
+
+    /// <summary>Every hooked bite gets Triple Hook, else Double Hook, while GP and learning allow (a voyage's spectral current).</summary>
+    public bool MultiHook { get; set; }
+
+    /// <summary>What lands goes on the character's sell list (<see cref="FishSession.ForSaleLanded"/>): Demeter's own runs, not a caller's.</summary>
+    public bool ForSale { get; set; }
 }
 
 public enum FishSessionState { Idle, Running, Finishing, Done, StoppedAsAsked, Faulted }
@@ -203,6 +209,9 @@ public sealed class FishSession
     public int Gp => _world.Gp;
     public int MaxGp => _world.MaxGp;
 
+    /// <summary>Told of every catch of a <see cref="FishSessionRequest.ForSale"/> session, as it lands: fish, amount.</summary>
+    public Action<uint, int>? ForSaleLanded { get; set; }
+
     /// <summary>What is in the way of fishing here for this request; <see cref="FishSessionCode.None"/> when nothing is.</summary>
     public (FishSessionCode Code, string Reason) Check(FishSessionRequest request)
     {
@@ -290,6 +299,7 @@ public sealed class FishSession
     {
         if (!Busy)
             return;
+        TakeCatches(_world.UtcNow);   // a fish landed this very moment still counts
         if (_world.State != FishState.None)
             _world.UseAction(FishingRun.Quit);
         Code = FishSessionCode.None;
@@ -410,6 +420,8 @@ public sealed class FishSession
             _lastLandedAt = now;
             _lastLandedScored = false;
             _lastLandedIlms = c.Ilms;
+            if (_request.ForSale)
+                ForSaleLanded?.Invoke(c.ItemId, c.Amount);
             if (c.Ilms > 0)
             {
                 _bestIlms = Math.Max(_bestIlms, c.Ilms);
@@ -664,9 +676,10 @@ public sealed class FishSession
             why = call.Why;
         }
 
-        // Under Identical Cast the bite is the prize again: land as many as GP allows.
+        // Under Identical Cast the bite is the prize again (and in a spectral current every bite is
+        // worth it): land as many as GP allows.
         _hookAction = FishingRun.Hook;
-        if (hook && _castIdentical && !largest)
+        if (hook && (_castIdentical || _request.MultiHook) && !largest)
         {
             var gp = _world.Gp;
             if (_knows(TripleHook) && gp >= TripleHookCost)
@@ -675,6 +688,8 @@ public sealed class FishSession
                 _hookAction = DoubleHook;
             if (_hookAction != FishingRun.Hook)
                 why += $", {(_hookAction == TripleHook ? "Triple" : "Double")} Hook ({gp} GP)";
+            else if (_request.MultiHook)
+                why += _knows(DoubleHook) ? $", plain Hook ({gp} GP: Double Hook needs {DoubleHookCost})" : ", plain Hook (Double Hook not learned: Fisher Lv 65)";
         }
 
         LastBite = new FishBite(Math.Round(seconds, 1), tug, hook);

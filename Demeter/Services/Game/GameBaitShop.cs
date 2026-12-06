@@ -12,8 +12,8 @@ using FFXIVClientStructs.FFXIV.Component.GUI;
 namespace Demeter.Services.Game;
 
 /// <summary>
-/// The real <see cref="IBaitShopWorld"/>: talking to an NPC, its SelectIconString/SelectString
-/// menu, and the "Shop" window.
+/// The real <see cref="IFishSellWorld"/>: talking to an NPC, its SelectIconString/SelectString
+/// menu, the "Shop" window, and selling through an item's menu (<see cref="ItemMenu"/>) while it is open.
 ///
 /// <para>
 /// The Shop window's values, as the game lays them out: [0] the tab (0 is Purchase), [2] how many
@@ -21,7 +21,7 @@ namespace Demeter.Services.Game;
 /// (0, line, quantity, 0); -1 closes it. Read here from the game; no other plugin's code is in this file.
 /// </para>
 /// </summary>
-public sealed unsafe class GameBaitShop : IBaitShopWorld
+public sealed unsafe class GameBaitShop : IFishSellWorld
 {
     private const int ShopCount = 2, ShopPrices = 75, ShopItemIds = 441;
 
@@ -29,9 +29,11 @@ public sealed unsafe class GameBaitShop : IBaitShopWorld
     private readonly IGameGui _gameGui;
     private readonly IObjectTable _objects;
     private readonly Action<string> _log;
+    private readonly IDataManager _data;
 
-    public GameBaitShop(GameBasics basics, IGameGui gameGui, IObjectTable objects, Action<string> log)
+    public GameBaitShop(GameBasics basics, IGameGui gameGui, IObjectTable objects, IDataManager data, Action<string> log)
     {
+        _data = data;
         _basics = basics;
         _gameGui = gameGui;
         _objects = objects;
@@ -157,6 +159,57 @@ public sealed unsafe class GameBaitShop : IBaitShopWorld
         var open = Visible("Shop") ?? Visible("SelectIconString") ?? Visible("SelectString");
         if (open is { } addon)
             ((AtkUnitBase*)addon)->FireCallbackInt(-1);
+    }
+
+    public IReadOnlyList<BagStack> Stacks(uint itemId)
+    {
+        try
+        {
+            return ItemMenu.Stacks(itemId);
+        }
+        catch
+        {
+            return [];
+        }
+    }
+
+    public bool Split(BagStack stack, int quantity)
+    {
+        try
+        {
+            return ItemMenu.Split(stack, quantity);
+        }
+        catch (Exception ex)
+        {
+            _log($"Splitting {quantity} off a stack failed: {ex.Message}");
+            return false;
+        }
+    }
+
+    public bool OpenMenu(BagStack stack)
+    {
+        try
+        {
+            return ItemMenu.Open(stack.Container, stack.Slot);
+        }
+        catch (Exception ex)
+        {
+            _log($"Opening an item's menu failed: {ex.Message}");
+            return false;
+        }
+    }
+
+    public SaddleClick ClickSell()
+    {
+        try
+        {
+            return ItemMenu.Click(_data, ItemMenu.SellTextRow, _log);
+        }
+        catch (Exception ex)
+        {
+            _log($"Clicking Sell failed: {ex.Message}");
+            return SaddleClick.Missing;
+        }
     }
 
     public bool YesNoOpen => Visible("SelectYesno") is not null;

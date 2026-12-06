@@ -274,8 +274,21 @@ public sealed unsafe class MenuRecorder : IDisposable
             return "[]";
         var parts = new List<string>(Math.Min((int)count, MaxValuesLogged));
         for (var i = 0; i < count && i < MaxValuesLogged; i++)
-            parts.Add($"{i}={Describe(values[i])}");
+            parts.Add($"{i}={DescribeSafely(values[i])}");
         return "[" + string.Join(" | ", parts) + (count > MaxValuesLogged ? $" | …{count - MaxValuesLogged} more" : "") + "]";
+    }
+
+    /// <summary>One value; a string the game left unreadable (the bait window has one) is marked, not the whole poll lost.</summary>
+    private static string DescribeSafely(AtkValue value)
+    {
+        try
+        {
+            return Describe(value);
+        }
+        catch (Exception ex)
+        {
+            return $"{value.Type}(unreadable: {ex.GetType().Name})";
+        }
     }
 
     private static string Describe(AtkValue value) => value.Type switch

@@ -47,6 +47,12 @@ public sealed class DemeterConfig : IPluginConfiguration
     /// <summary>The ocean fishing boat to sign up for. Ruby is only offered once Kugane is open.</summary>
     public Services.Fishing.Ocean.OceanRoute OceanRoute { get; set; } = Services.Fishing.Ocean.OceanRoute.Indigo;
 
+    /// <summary>
+    /// Ocean fishing: the sign-up window (its opening hour, UTC) Demeter is queued for — one voyage.
+    /// Cleared once boarded or given up, and when the window closes without it.
+    /// </summary>
+    public DateTime? OceanQueuedFor { get; set; }
+
     /// <summary>Where a finished voyage takes you.</summary>
     public GatherHome OceanHome { get; set; } = GatherHome.Stay;
 
@@ -56,11 +62,21 @@ public sealed class DemeterConfig : IPluginConfiguration
     /// <summary>How many Versatile Lures Hole Fishing buys up to, when it buys them (300 gil each).</summary>
     public int LureStock { get; set; } = 20;
 
+    /// <summary>Ocean fishing: Ragworm, Krill and Plump Worm each made up to this before boarding (a free trial carries <see cref="LureStock"/> lures instead).</summary>
+    public int OceanBaitStock { get; set; } = 50;
+
     /// <summary>
     /// Per character (content id): when Demeter last used a Revised or Commercial Survival Manual. They
     /// show no status, so this is how a second one is never used over one still running.
     /// </summary>
     public Dictionary<ulong, DateTime> SurvivalManualUsed { get; set; } = new();
+
+    /// <summary>
+    /// Per character (content id): the sell list — fish Demeter itself caught on a voyage or fishing a
+    /// hole, by item, counted as each catch lands. Selling will sell only what is on it, never more than
+    /// it holds, so nothing else in the bags is ever sold.
+    /// </summary>
+    public Dictionary<ulong, Dictionary<uint, int>> SellList { get; set; } = new();
 
     /// <summary>Repair gear during a gather run once the worst piece is at or under this percent; 0 never repairs.</summary>
     public int RepairAtPercent { get; set; } = 30;

@@ -21,11 +21,12 @@ public enum VoyageStatus
 
 /// <summary>
 /// One read of the voyage under way. <see cref="Zone"/> counts from 0 over the route's three
-/// stops; the route and zone names come from the IKDRoute and IKDSpot sheets.
+/// stops; the route and zone names come from the IKDRoute and IKDSpot sheets. The spots are
+/// FishingSpot rows; <see cref="TimeOfDay"/> is the stop's (IKDTimeDefine: 1 day, 2 sunset, 3 night; 0 unknown).
 /// </summary>
 public sealed record VoyageReading(
     uint RouteId, string RouteName, int Zone, string ZoneName,
-    VoyageStatus Status, bool Spectral, uint NormalSpot, uint SpectralSpot);
+    VoyageStatus Status, bool Spectral, uint NormalSpot, uint SpectralSpot, int TimeOfDay = 0);
 
 /// <summary>The voyage under way, or null when the character is not on one.</summary>
 public interface IOceanVoyageSource

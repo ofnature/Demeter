@@ -9,6 +9,7 @@ using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
 using Demeter.Config;
 using Demeter.Services.Fishing;
+using Demeter.Services.Fishing.Ocean;
 using Demeter.Services.Game;
 using Demeter.Services.Gathering;
 using Demeter.Services.Ipc;
@@ -56,6 +57,15 @@ public sealed class DemeterPlugin : IDalamudPlugin
     private readonly GameFisherWorld _fisherWorld = null!;
     private readonly FishSession _session = null!;
     private readonly HoleFishing _holeFishing = null!;
+    private readonly VoyageFisher _voyageFisher = null!;
+    private readonly IOceanVoyageSource _voyage = null!;
+    private readonly OceanSignUp _signUp = null!;
+    private readonly FishSeller _seller = null!;
+    private readonly FishDesynther _desynther = null!;
+    private bool _desynthAfterSell;
+    private readonly HashSet<uint> _spectralFish = [];
+    private bool _sellAfterLanding;
+    private bool _homeAfterVoyage;
     private readonly MenuRecorder _recorder = null!;
     private readonly FishGateway _fishGate = null!;
     private readonly FishScores _scores = null!;
@@ -158,9 +168,12 @@ public sealed class DemeterPlugin : IDalamudPlugin
             ], message => Warn(message));
             _session = new FishSession(_fisherWorld, () => _game.CurrentClassJob == HoleApproach.Fisher, fish, spots.ItemName,
                 abilities.Knows, _scores, () => _fisherWorld.CosmicMission, () => _fisherWorld.CosmicScore);
+            // The sell list: what a voyage or Hole Fishing lands is written down per character as it lands.
+            _session.ForSaleLanded = OnSellList;
             // "/demeter record": what the game shows and sends while you click through a vendor or the saddlebag by hand.
             _recorder = new MenuRecorder(GameInterop, ObjectTable, TargetManager, spots.ItemName, PluginInterface.ConfigDirectory.FullName);
             var saddlebag = new GameSaddlebag(_game, GameGui, DataManager, message => Say(message));
+            var shop = new GameBaitShop(_game, GameGui, ObjectTable, DataManager, message => Say(message));
             // The Hole Fishing mode: a hole fished dry for EXP, stand point after stand point, manuals kept up.
             _holeFishing = new HoleFishing(_fisherWorld, _approach, _session, fish, spots.FishAt, holes, spots.ItemName,
                 () => _config.SurvivalManualUsed.TryGetValue(PlayerState.ContentId, out var used) ? used : null,
@@ -172,13 +185,52 @@ public sealed class DemeterPlugin : IDalamudPlugin
                 // A free trial fishes on the Versatile Lure first: lost only on a failed hook, and its gil is capped.
                 () => Condition[Dalamud.Game.ClientState.Conditions.ConditionFlag.OnFreeTrial],
                 // Lures bought at the Limsa docks when the run would fish on them and is short.
-                new BaitBuyer(new GameBaitShop(_game, GameGui, ObjectTable, message => Say(message)), new Traveller(_game),
-                    shop => DataManager.GetExcelSheet<Lumina.Excel.Sheets.GilShop>().GetRowOrDefault(shop)?.Name.ExtractText() ?? string.Empty,
+                new BaitBuyer(shop, new Traveller(_game), ShopName,
                     spots.ItemName,
                     item => DataManager.GetExcelSheet<Lumina.Excel.Sheets.Item>().GetRowOrDefault(item)?.PriceMid ?? 0),
                 () => _config.LureStock,
                 // The hole's baits and lures in the chocobo saddlebag are taken out before anything is bought.
                 new SaddlebagFetch(saddlebag, spots.ItemName));
+            // The Ocean Fishing mode: once aboard, the voyage is fished with Demeter's own session.
+            var voyage = new GameOceanVoyage(DataManager);
+            _voyage = voyage;
+            // Ashore, when sign-up opens: Dryskthota on the Limsa docks, the route, the Duty Finder's pop.
+            _signUp = new OceanSignUp(new GameOceanSignUp(shop, holeWorld, GameGui, message => Say(message)), new Traveller(_game),
+                () => voyage.Read() is not null,
+                // The baits made up first: out of the saddlebag, then bought beside her.
+                new BaitBuyer(shop, new Traveller(_game), ShopName, spots.ItemName,
+                    item => DataManager.GetExcelSheet<Lumina.Excel.Sheets.Item>().GetRowOrDefault(item)?.PriceMid ?? 0),
+                new SaddlebagFetch(saddlebag, spots.ItemName),
+                bait => bait == HoleFishing.VersatileLure ? _config.LureStock : _config.OceanBaitStock,
+                () => Condition[Dalamud.Game.ClientState.Conditions.ConditionFlag.OnFreeTrial],
+                spots.ItemName);
+            _voyageFisher = new VoyageFisher(voyage, _fisherWorld, _session, fish, spots.FishAt, spots.ItemName,
+                () => _config.Enabled && _config.Mode == DemeterMode.OceanFishing,
+                () => Condition[Dalamud.Game.ClientState.Conditions.ConditionFlag.OnFreeTrial],
+                new FishStand(holeWorld, new Traveller(_game), () => _game.TerritoryId, () => _game.PlayerPosition),
+                () => _game.TerritoryId);
+            // The sell list is sold at the same merchant: ordinary fish to the vendor, a spectral current's
+            // fish (the ones the IKDSpot sheet puts only at a SpotSub) kept back for desynthesis.
+            try
+            {
+                var normal = new HashSet<uint>();
+                foreach (var spot in DataManager.GetExcelSheet<Lumina.Excel.Sheets.IKDSpot>())
+                {
+                    _spectralFish.UnionWith(spots.FishAt(spot.SpotSub.RowId));
+                    normal.UnionWith(spots.FishAt(spot.SpotMain.RowId));
+                }
+                _spectralFish.ExceptWith(normal);
+            }
+            catch (Exception ex)
+            {
+                Warn($"Reading the spectral current fish failed: {ex.Message}");
+            }
+            _seller = new FishSeller(shop, new Traveller(_game), ShopName, spots.ItemName,
+                item => DataManager.GetExcelSheet<Lumina.Excel.Sheets.Item>().GetRowOrDefault(item)?.PriceLow ?? 0,
+                _spectralFish.Contains,
+                () => Condition[Dalamud.Game.ClientState.Conditions.ConditionFlag.OnFreeTrial]);
+            _desynther = new FishDesynther(new GameDesynth(_game, GameGui, DataManager, message => Say(message)), spots.ItemName,
+                _spectralFish.Contains);
             // Phase 4: fish go wherever gathered items go — the lists, Hephaestus's and Odysseus's gates.
             var fisher = new FishGatherer(fish, spots, holes, _fishing, MemoryFor, _game.LevelOfJob, abilities.Knows)
             {
@@ -215,7 +267,7 @@ public sealed class DemeterPlugin : IDalamudPlugin
                 () => _lists.State == GatherListRunState.Running || _items.IsRunning || FishingBusy,
                 message => Say(message));
             _fishGate = new FishGateway(_session, _stand, () => _config.Enabled,
-                () => _lists.State == GatherListRunState.Running || _items.IsRunning || _approach.Busy || _fishing.Busy || _holeFishing.Busy,
+                () => _lists.State == GatherListRunState.Running || _items.IsRunning || _approach.Busy || _fishing.Busy || _holeFishing.Busy || _voyageFisher.Busy,
                 message => Say(message));
 
             _fishWindow = new FishWindow(fish, spots, holes, _approach, GoToHole, FishHere, _fishing,
@@ -231,14 +283,17 @@ public sealed class DemeterPlugin : IDalamudPlugin
 #if DEBUG
             _debugWindow = new DebugWindow(nodes, gatherWorld);
 #endif
+            var selling = new SellListDeps(SellList, spots.ItemName, _spectralFish.Contains, _seller, _desynther, SellCatch,
+                () => _lists.State == GatherListRunState.Running || _items.IsRunning || FishingBusy);
             _mainWindow = new MainWindow(new MainWindowDeps(
                 _config, SaveConfig, _lists, _gateway, _items, _gatherer, gatherables.NameOf, abilities, _game.LevelOfJob,
                 PluginLoaded, ToggleLists,
                 _debugWindow is null ? null : () => _debugWindow.IsOpen = true,
                 StopAll, ShowLogFile,
-                new OceanPanel(new OceanPanelDeps(_config, SaveConfig, new GameOceanVoyage(DataManager),
+                new OceanPanel(new OceanPanelDeps(_config, SaveConfig, voyage,
                     () => _game.IsAttuned(KuganeAetheryte), () => _game.IsQuestComplete(OceanPanel.UnlockQuest),
-                    () => _game.LevelOfJob(GatherReadiness.Fisher))),
+                    () => _game.LevelOfJob(GatherReadiness.Fisher), _voyageFisher, selling, _signUp,
+                    () => Condition[Dalamud.Game.ClientState.Conditions.ConditionFlag.OnFreeTrial])),
                 new HoleFishingPanel(new HoleFishingPanelDeps(_config, SaveConfig, _holeFishing, spots, holes, fish,
                     () => _game.LevelOfJob(GatherReadiness.Fisher),
                     hole => hole.TerritoryId == _game.TerritoryId
@@ -248,7 +303,7 @@ public sealed class DemeterPlugin : IDalamudPlugin
                     () => _lists.State == GatherListRunState.Running || _items.IsRunning || FishingBusy,
                     hole => FishHoleDry(hole, holes.StandsAt(hole.Id)),
                     () => Condition[Dalamud.Game.ClientState.Conditions.ConditionFlag.OnFreeTrial],
-                    saddlebag.Remembered))));
+                    saddlebag.Remembered, selling))));
 
             _ipc = new DemeterIpc(PluginInterface, IsBusy, RequestStopAfterRun, _gateway, _items, _fishGate, ToggleLists);
 
@@ -413,7 +468,7 @@ public sealed class DemeterPlugin : IDalamudPlugin
     /// A trip home still to be sent after a finished run counts: it moves the character on its own.
     /// </summary>
     private bool IsBusy() => _config.Enabled && (_lists.State == GatherListRunState.Running || _items.IsRunning || FishingBusy)
-                             || _homeCommand is not null;
+                             || _homeCommand is not null || _homeAfterVoyage;
 
     /// <summary>
     /// <c>Demeter.RequestStopAfterRun</c>: finish the node or cast in hand, then stop and stay stopped —
@@ -425,8 +480,11 @@ public sealed class DemeterPlugin : IDalamudPlugin
         if (!IsBusy())
             return false;
         _homeCommand = null;
+        _homeAfterVoyage = false;
         _lists.RequestStopAfterRun();
         _items.RequestStopAfterRun();
+        _voyageFisher.Cancel();
+        _signUp.Cancel();
         if (_holeFishing.Busy)
             _holeFishing.StopAfterCast();
         else if (_session.Busy)
@@ -445,7 +503,8 @@ public sealed class DemeterPlugin : IDalamudPlugin
 
     /// <summary>Going to a hole, or fishing at one — whoever started it.</summary>
     private bool FishingBusy => _approach?.Busy == true || _fishing?.Busy == true || _session?.Busy == true || _stand?.Busy == true
-                                || _holeFishing?.Busy == true;
+                                || _holeFishing?.Busy == true || _voyageFisher?.Busy == true || _seller?.Busy == true
+                                || _desynther?.Busy == true || _signUp?.Busy == true;
 
     /// <summary>"The fish sense something amiss. Perhaps it is time to try another location."</summary>
     private const uint AmissLogMessage = 3516;
@@ -572,6 +631,66 @@ public sealed class DemeterPlugin : IDalamudPlugin
             catch (Exception ex) { Warn($"Fish scores could not be saved: {ex.Message}"); }
         }
 #endif
+
+        // The Ocean Fishing mode, aboard: it starts and ends fishing sessions; the session ticks below.
+        _voyageFisher.Tick();
+
+        // Ashore after a voyage: the catch is sold at the merchant beside the landing, once the character can move.
+        if (_voyageFisher.TakeLanding())
+        {
+            _sellAfterLanding = true;
+            _homeAfterVoyage = _config.OceanHome != GatherHome.Stay;
+        }
+        if (_sellAfterLanding && _game.IsReady && !FishingBusy && _lists.State != GatherListRunState.Running && !_items.IsRunning)
+        {
+            _sellAfterLanding = false;
+            SellCatch();
+        }
+        if (_seller.Busy)
+        {
+            if (_seller.Tick() is not (FishSellerState.Travelling or FishSellerState.Talking or FishSellerState.Selling or FishSellerState.Closing)
+                && _desynthAfterSell)
+                DesynthCatch();
+            return;
+        }
+        if (_desynther.Busy)
+        {
+            _desynther.Tick();
+            return;
+        }
+
+        // Then home, the voyage's "Afterwards" — once the catch is sold and desynthesized, and the character can act.
+        if (_homeAfterVoyage && !_sellAfterLanding && !_desynthAfterSell && !FishingBusy && _game.IsReady && !_game.IsOccupied)
+        {
+            _homeAfterVoyage = false;
+            if (GatherHomeCommands.For(_config.OceanHome) is { } home)
+            {
+                Say($"Ocean fishing: heading home ({home}).");
+                _game.SendChatCommand(home);
+                if (home == GatherHomeCommands.For(GatherHome.Return))
+                    _confirmReturnUntil = DateTime.UtcNow + ReturnConfirmWindow;
+            }
+        }
+
+        // The Ocean Fishing mode, ashore: queued for a boat, off to Dryskthota when its sign-up opens.
+        if (_signUp.Busy)
+        {
+            if (_signUp.Tick() is OceanSignUpState.Done or OceanSignUpState.Faulted)
+                Unqueue();
+            return;
+        }
+        if (_config.OceanQueuedFor is { } queued && DateTime.UtcNow >= queued + OceanSchedule.SignUp)
+        {
+            Say("Ocean fishing: the queued boat's sign-up closed without Demeter going — unqueued.");
+            Unqueue();
+        }
+        if (OceanSignUpDue())
+        {
+            _signUp.Begin(_game.IsAttuned(KuganeAetheryte) ? _config.OceanRoute : OceanRoute.Indigo);
+            if (!_signUp.Busy)
+                Unqueue();
+            return;
+        }
 
         // The Hole Fishing mode: it ticks its own approach and fishing session.
         if (_holeFishing.Busy)
@@ -773,10 +892,82 @@ public sealed class DemeterPlugin : IDalamudPlugin
         _confirmReturnUntil = null;
     }
 
+    private string ShopName(uint shopId)
+        => DataManager.GetExcelSheet<Lumina.Excel.Sheets.GilShop>().GetRowOrDefault(shopId)?.Name.ExtractText() ?? string.Empty;
+
+    /// <summary>"Sell the catch", or a voyage just ended: the sell list sold at the Limsa docks merchant.</summary>
+    private void SellCatch()
+    {
+        if (!_config.Enabled || _lists.State == GatherListRunState.Running || _items.IsRunning || FishingBusy)
+        {
+            Say("Not selling: Demeter is busy with something else.");
+            return;
+        }
+        if (!_config.SellList.TryGetValue(PlayerState.ContentId, out var list) || list.Count == 0)
+        {
+            Say("The sell list is empty.");
+            return;
+        }
+        _seller.Begin(list, SaveConfig);
+        // Then the spectral current's fish are desynthesized: straight away when nothing was to be sold.
+        _desynthAfterSell = true;
+        if (!_seller.Busy)
+            DesynthCatch();
+    }
+
+    private void DesynthCatch()
+    {
+        _desynthAfterSell = false;
+        if (_config.SellList.TryGetValue(PlayerState.ContentId, out var list) && _desynther.Waiting(list) > 0)
+            _desynther.Begin(list, SaveConfig);
+    }
+
+    private IReadOnlyDictionary<uint, int>? SellList() => _config.SellList.GetValueOrDefault(PlayerState.ContentId);
+
+    private void OnSellList(uint fish, int amount)
+    {
+        var id = PlayerState.ContentId;
+        if (id == 0 || amount <= 0)
+            return;
+        if (!_config.SellList.TryGetValue(id, out var list))
+            _config.SellList[id] = list = new Dictionary<uint, int>();
+        list[fish] = list.GetValueOrDefault(fish) + amount;
+        SaveConfig();
+    }
+
+    /// <summary>Queued for the boat whose sign-up is open now, in the Ocean Fishing mode, and the character free and ashore.</summary>
+    private bool OceanSignUpDue()
+    {
+        var now = DateTime.UtcNow;
+        return _config.Enabled && _config.Mode == DemeterMode.OceanFishing
+               && OceanSchedule.SignUpOpen(now)
+               && _config.OceanQueuedFor is { } queued && Math.Abs((queued - OceanSchedule.NextSignUp(now)).TotalMinutes) < 1
+               && _game.IsReady && _voyage.Read() is null
+               && !FishingBusy && _lists.State != GatherListRunState.Running && !_items.IsRunning
+               && _game.LevelOfJob(GatherReadiness.Fisher) > 0 && _game.IsQuestComplete(OceanPanel.UnlockQuest);
+    }
+
+    /// <summary>One voyage per queue: boarded, given up or stopped, it is not gone for again.</summary>
+    private void Unqueue()
+    {
+        if (_config.OceanQueuedFor is null)
+            return;
+        _config.OceanQueuedFor = null;
+        SaveConfig();
+    }
+
     private void StopAll()
     {
         _confirmReturnUntil = null;
         _holeFishing.Cancel();
+        _voyageFisher.Cancel();
+        _signUp.Cancel();
+        Unqueue();
+        _seller.Cancel();
+        _desynther.Cancel();
+        _sellAfterLanding = false;
+        _homeAfterVoyage = false;
+        _desynthAfterSell = false;
         if (_session.Busy)
             _session.Cancel();
         _stand.Cancel();

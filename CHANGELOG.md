@@ -1,6 +1,14 @@
 # Changelog
 
 <!-- LATEST-START -->
+## v0.1.22 — 2026-12-06
+
+- Ocean Fishing: "Queue for the next boat" on the Ocean Fishing tab books one voyage. When its sign-up opens, Demeter makes up the bait, goes to Dryskthota on the Limsa Lominsa Lower Decks as a Fisher, registers for the chosen route and commences the Duty Finder's pop. The queue is kept through a reload and lets go once boarded, stopped, or when the window closes without it
+- Bait before boarding: Ragworm, Krill and Plump Worm are each made up to the stock set on the tab (50 by default), first out of the chocobo saddlebag, then bought from the Merchant & Mender beside Dryskthota. A free trial character carries Versatile Lures instead, up to the lure stock. With no bait at all it does not sign up
+- Aboard, the voyage is fished by Demeter itself, on the Ocean Fishing tab, with nothing to press: each stop with the held bait worth the most points there at that time of day, changing bait when a spectral current starts or ends. GP is kept for the spectral current, where every bite is Triple Hooked (or Double) while it lasts; the log says why when it cannot be
+- When a stop's first cast will not go in, the character walks to the rail and casts again (the Indigo boat; on the Ruby boat it asks for the rail)
+- A sell list: every fish a voyage or Hole Fishing lands is written down, per character. "Sell the catch" sells only those, to the Merchant & Mender on the Limsa Lominsa docks, never more than the list or the bag holds and never past the gil cap (300,000 on a free trial). A spectral current's fish are kept back and desynthesized instead, for the haloed sacks
+- After a voyage the catch is sold and desynthesized by itself, and then the character goes where "Afterwards" says
 ## v0.1.21 — 2026-12-06
 
 - Hole Fishing: a new tab that fishes one hole dry, for experience while levelling. Pick a hole at or under your Fisher level; the run goes there, puts on the best bait for it (what its fish are caught with, then what has bitten there before), and fishes every stand point in turn until the fish sense something amiss at the last one. Running out of a bait switches to the next one held

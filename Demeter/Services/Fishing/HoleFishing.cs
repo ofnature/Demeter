@@ -401,7 +401,7 @@ public sealed class HoleFishing
         if (TickManuals(now))
             return;
 
-        if (!_session.Begin(new FishSessionRequest { RequestedBy = "Hole fishing", Bait = _bait }))
+        if (!_session.Begin(new FishSessionRequest { RequestedBy = "Hole fishing", Bait = _bait, ForSale = true }))
         {
             Fault(_session.Reason);
             return;

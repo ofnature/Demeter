@@ -24,7 +24,8 @@ public sealed record HoleFishingPanelDeps(
     Func<bool> OtherBusy,
     Action<FishingHole> Start,
     Func<bool> FreeTrial,
-    Func<uint, int?> InSaddlebag);
+    Func<uint, int?> InSaddlebag,
+    SellListDeps? Selling = null);
 
 /// <summary>
 /// The Hole Fishing mode, for levelling Fisher: pick a hole (the best for the level is picked for
@@ -209,6 +210,8 @@ public sealed class HoleFishingPanel
         if (landed.Count > 0)
             DemeterTheme.TextWrappedColored(DemeterTheme.TextSecondary,
                 "Landed: " + string.Join(", ", landed.Select(kv => $"{_d.Spots.ItemName(kv.Key)} ×{kv.Value}")));
+        if (_d.Selling is { } selling)
+            SellListView.Draw(selling);
     }
 
     private static string Label(FishingHole h) => $"Lv {h.Level} · {h.Name} — {h.ZoneName}";

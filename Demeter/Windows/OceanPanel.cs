@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using Dalamud.Bindings.ImGui;
 using Demeter.Config;
 using Demeter.Services.Fishing.Ocean;
@@ -13,12 +15,16 @@ public sealed record OceanPanelDeps(
     IOceanVoyageSource Voyage,
     Func<bool> KuganeOpen,
     Func<bool> OceanUnlocked,
-    Func<int> FisherLevel);
+    Func<int> FisherLevel,
+    VoyageFisher? Fisher = null,
+    SellListDeps? Selling = null,
+    OceanSignUp? SignUp = null,
+    Func<bool>? FreeTrial = null);
 
 /// <summary>
 /// The Ocean Fishing mode: when the next boat goes, which route, where to go after, and what the
-/// voyage under way is doing. Signing up and fishing the voyage come next; this is the part that
-/// reads the boat.
+/// voyage under way is doing. Queued for a boat, Demeter signs up at Dryskthota when its sign-up opens
+/// (<see cref="OceanSignUp"/>) and, once aboard, fishes the voyage by itself (<see cref="VoyageFisher"/>).
 /// </summary>
 public sealed class OceanPanel
 {
@@ -35,6 +41,11 @@ public sealed class OceanPanel
         DrawNextBoat();
         DrawSettings();
         DrawVoyage();
+        if (_d.Selling is { } selling)
+        {
+            DemeterTheme.SectionHeader("CATCH");
+            SellListView.Draw(selling);
+        }
     }
 
     private void DrawNeeds()
@@ -45,7 +56,7 @@ public sealed class OceanPanel
             DemeterTheme.TextWrappedColored(DemeterTheme.StatusYellow, "Ocean fishing is not open yet: it needs the quest \"All the Fish in the Sea\" in Limsa Lominsa.");
     }
 
-    private static void DrawNextBoat()
+    private void DrawNextBoat()
     {
         DemeterTheme.SectionHeader("NEXT BOAT");
         var now = DateTime.UtcNow;
@@ -56,6 +67,54 @@ public sealed class OceanPanel
         else
             ImGui.TextColored(DemeterTheme.TextSecondary, $"Sign-up opens in {Clock(signUp - now)}");
         DemeterTheme.TextWrappedColored(DemeterTheme.TextDisabled, $"Boat leaves at {leaves.ToLocalTime():HH:mm} your time");
+        DrawQueue(now, signUp, leaves);
+    }
+
+    /// <summary>Queue for one boat: Demeter signs up when its window opens (bait first) and fishes the voyage.</summary>
+    private void DrawQueue(DateTime now, DateTime signUp, DateTime leaves)
+    {
+        if (_d.Voyage.Read() is not null)
+            return;
+        var cfg = _d.Config;
+        var sign = _d.SignUp;
+        if (sign is { Busy: true })
+        {
+            DemeterTheme.TextWrappedColored(DemeterTheme.WakeFoam, $"Signing up: {sign.Status}");
+            if (ImGui.Button("Stop##oceanSignUpStop"))
+            {
+                sign.Cancel();
+                cfg.OceanQueuedFor = null;
+                _d.SaveConfig();
+            }
+            return;
+        }
+        if (sign is { State: OceanSignUpState.Faulted, Status.Length: > 0 })
+            DemeterTheme.TextWrappedColored(DemeterTheme.StatusYellow, $"Last sign-up: {sign.Status}");
+
+        if (cfg.OceanQueuedFor is { } queued)
+        {
+            var boat = queued + OceanSchedule.SignUp;
+            ImGui.TextColored(DemeterTheme.StatusGreen, $"Queued for the {boat.ToLocalTime():HH:mm} boat");
+            DemeterTheme.TextWrappedColored(DemeterTheme.TextDisabled, now < queued
+                ? $"Demeter goes to Dryskthota in {Clock(queued - now)}, bait bought first."
+                : "Sign-up is open: Demeter goes as soon as the character is free.");
+            if (!cfg.Enabled)
+                DemeterTheme.TextWrappedColored(DemeterTheme.StatusYellow, "Demeter is switched off: it will not go until it is on.");
+            if (ImGui.Button("Unqueue##oceanUnqueue"))
+            {
+                cfg.OceanQueuedFor = null;
+                _d.SaveConfig();
+            }
+            return;
+        }
+
+        if (ImGui.Button($"Queue for the {leaves.ToLocalTime():HH:mm} boat##oceanQueue"))
+        {
+            cfg.OceanQueuedFor = signUp;
+            _d.SaveConfig();
+        }
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("One voyage: when its sign-up opens, Demeter makes up the bait, registers with Dryskthota on the Limsa Lominsa docks, boards, fishes the voyage and sells the catch.");
     }
 
     private void DrawSettings()
@@ -97,7 +156,25 @@ public sealed class OceanPanel
             ImGui.EndCombo();
         }
         if (ImGui.IsItemHovered())
-            ImGui.SetTooltip("Where to go once the voyage is over and the results are closed.");
+            ImGui.SetTooltip("Where to go once the voyage is over and the catch is sold (and its spectral-current fish desynthesized).");
+
+        // Bait made up before boarding: the three baits, or lures on a free trial (300 gil each, lost only on a failed hook).
+        var trial = _d.FreeTrial?.Invoke() == true;
+        ImGui.TextColored(DemeterTheme.TextSecondary, trial ? "Lures to carry" : "Bait to carry (each)");
+        var stock = trial ? cfg.LureStock : cfg.OceanBaitStock;
+        ImGui.SetNextItemWidth(-1f);
+        if (ImGui.InputInt("##oceanBaitStock", ref stock, 5))
+        {
+            if (trial)
+                cfg.LureStock = Math.Clamp(stock, 1, 999);
+            else
+                cfg.OceanBaitStock = Math.Clamp(stock, 1, 999);
+            _d.SaveConfig();
+        }
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip(trial
+                ? "Free trial: Versatile Lures are made up to this before signing up — from the saddlebag, then bought beside Dryskthota (300 gil each)."
+                : "Ragworm, Krill and Plump Worm are each made up to this before signing up — from the saddlebag, then bought beside Dryskthota.");
     }
 
     private void DrawVoyage()
@@ -113,6 +190,19 @@ public sealed class OceanPanel
         ImGui.TextColored(DemeterTheme.TextSecondary, StatusText(v.Status));
         if (v.Spectral)
             ImGui.TextColored(DemeterTheme.StatusGreen, "Spectral current!");
+        DrawFishing();
+    }
+
+    private void DrawFishing()
+    {
+        if (_d.Fisher is not { } fisher)
+            return;
+        if (fisher.Status.Length > 0)
+            DemeterTheme.TextWrappedColored(DemeterTheme.WakeFoam, fisher.Status);
+        else if (!_d.Config.Enabled)
+            DemeterTheme.TextWrappedColored(DemeterTheme.TextDisabled, "Not fishing: Demeter is off.");
+        if (fisher.Landed.Count > 0)
+            ImGui.TextColored(DemeterTheme.TextSecondary, $"Landed this voyage: {fisher.Landed.Values.Sum()}");
     }
 
     private static string RouteLabel(OceanRoute route) => route switch
