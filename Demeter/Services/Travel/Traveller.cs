@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Numerics;
 using System.Threading.Tasks;
 
@@ -156,6 +157,17 @@ public sealed class Traveller : ITravel
     /// <summary>A floor nearer than this, flat, is where the character already is: no reroute.</summary>
     private const float FloorBesideAt = 2f;
 
+    /// <summary>
+    /// How far round the point a floor is looked for when the only one is right below: far enough
+    /// to be off the node's own rock, near enough to open it from.
+    /// </summary>
+    private const float SideStep = 2.5f;
+
+    /// <summary>The eight ways round the point a floor beside it is looked for.</summary>
+    private static readonly Vector3[] Around = Enumerable.Range(0, 8)
+        .Select(i => new Vector3(MathF.Cos(i * MathF.PI / 4), 0, MathF.Sin(i * MathF.PI / 4)))
+        .ToArray();
+
     private readonly ITravelWorld _world;
 
     private Phase _phase;
@@ -200,12 +212,16 @@ public sealed class Traveller : ITravel
     /// <summary>The reroute over a descent that never lands.</summary>
     private Vector3? _detourTo;
 
+    /// <summary>How near the reroute has to come: a floor beside the point, or exactly the spot stepped off to.</summary>
+    private float _detourStop;
+
     // Mount / land
     private DateTime _lastMountTry;
     private DateTime _lastDismountTry;
     private DateTime _dismountedAt;
     private bool _descentRerouted;
     private Task<Vector3?>? _floorQuery;
+    private Task<Vector3?[]>? _besideQuery;
     private bool _landThenMove;
 
     // Fight
@@ -235,6 +251,7 @@ public sealed class Traveller : ITravel
         _settledSince = default;
         _descentRerouted = false;
         _floorQuery = null;
+        _besideQuery = null;
         _detourTo = null;
         _heldForFight = false;
         _fightDismounted = false;
@@ -621,7 +638,7 @@ public sealed class Traveller : ITravel
 
         var detour = _detourTo;
         var target = detour ?? _to;
-        var tolerance = detour is null ? _stop : InteractReach - ArrivalSlack;
+        var tolerance = detour is null ? _stop : _detourStop;
         var distance = Vector3.Distance(_world.PlayerPosition, target);
 
         if (!_issued)
@@ -752,32 +769,51 @@ public sealed class Traveller : ITravel
     /// Both feet on the ground. A dismount in the air is a descent and the character stays mounted
     /// the whole way down, so this keeps asking rather than assuming it took — and a descent with
     /// no floor beneath it (hovering against a ledge) is aborted and rerouted to come down on a
-    /// floor the mesh knows, beside the point.
+    /// floor the mesh knows, beside the point. One parked on the point itself — the mount sat on
+    /// the node's own rock — steps off to a floor a couple of yalms round it and comes down there.
     /// </summary>
     private void TickLand(DateTime now)
     {
         if (_world.IsMounted && _world.IsInFlight && !_descentRerouted && _world.CanFlyHere
-            && now - _phaseStart > BlockedDescentAfter && Vector3.Distance(_to, _world.PlayerPosition) > 0.5f)
+            && now - _phaseStart > BlockedDescentAfter)
         {
             _floorQuery ??= _world.NearestReachablePoint(_to, 8f);
             if (!_floorQuery.IsCompleted)
                 return;
             var floor = _floorQuery.Status == TaskStatus.RanToCompletion && _floorQuery.Result is { } f ? f : _to;
-            _descentRerouted = true;
 
-            // The floor is right below: a flight there goes nowhere, and Ariadne hovered on it with
-            // nothing asking to get off. Keep asking from here instead.
-            if (Vector3.Distance(floor with { Y = _world.PlayerPosition.Y }, _world.PlayerPosition) < FloorBesideAt)
+            if (Vector3.Distance(floor with { Y = _world.PlayerPosition.Y }, _world.PlayerPosition) >= FloorBesideAt)
             {
-                _world.Log($"The descent is not landing (at {Fmt(_world.PlayerPosition)}), and the only floor is right below — still asking to get off.");
-            }
-            else
-            {
+                _descentRerouted = true;
                 _world.Log($"The descent is not landing (at {Fmt(_world.PlayerPosition)}) — flying over {Fmt(floor)} to come down on its floor.");
                 _detourTo = floor;
+                _detourStop = InteractReach - ArrivalSlack;
                 Enter(Phase.Move);
                 return;
             }
+
+            // The floor is right below, and pressing on did not bring the mount down onto it: it is
+            // sat on the node's own rock. The roommate's log of 2026-12-05 had eighteen descents
+            // parked on a node's exact spot (Gorgagne Holding, the Sea of Clouds); five were given
+            // up after thirty seconds, and one timed node cost a minute and a half. A flight to the
+            // floor right below goes nowhere, so step off to one beside the point, still in reach of
+            // it, and come down there. With none, keep asking from here.
+            _besideQuery ??= Task.WhenAll(Around.Select(d => _world.NearestReachablePoint(_to + d * SideStep, 2f)));
+            if (!_besideQuery.IsCompleted)
+                return;
+            _descentRerouted = true;
+            var here = _world.PlayerPosition;
+            var beside = _besideQuery.Status != TaskStatus.RanToCompletion ? null : _besideQuery.Result.FirstOrDefault(p =>
+                p is { } q && Vector3.Distance(q with { Y = here.Y }, here) >= FloorBesideAt && Vector3.Distance(q, _to) <= InteractReach - 0.5f);
+            if (beside is { } side)
+            {
+                _world.Log($"The descent is not landing (at {Fmt(here)}), sat on the point — stepping off to {Fmt(side)} to come down beside it.");
+                _detourTo = side;
+                _detourStop = PointStop;
+                Enter(Phase.Move);
+                return;
+            }
+            _world.Log($"The descent is not landing (at {Fmt(here)}), and the only floor is right below — still asking to get off.");
         }
 
         if (!_world.IsMounted)

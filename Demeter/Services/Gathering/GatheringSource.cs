@@ -312,18 +312,32 @@ public sealed class GatheringSource : IGatheringSource
             if (gatheringItem.RowId != 0 || gatheringItem.Item.RowId == itemId)
             {
                 var seen = points.Select(x => x.NodeId).ToHashSet();
+                var linked = new List<GatheringPoint>();
                 foreach (var rows in _data.GetSubrowExcelSheet<Lumina.Excel.Sheets.GatheringItemPoint>())
                 {
                     if (rows.RowId != gatheringItem.RowId) continue;
                     foreach (var sub in rows)
-                    {
-                        var p = sub.GatheringPoint.ValueNullable;
-                        if (p is not { } point || !seen.Add(point.RowId)) continue;
-                        var b = point.GatheringPointBase.ValueNullable;
-                        points.Add(new GatheringPointRef(
-                            point.RowId, point.TerritoryType.RowId, b?.GatheringType.RowId ?? 99, (ushort)(b?.GatheringLevel ?? 0))
-                            { Timed = IsTimed(point.RowId), Windows = WindowsOf(point.RowId), Unlock = UnlockOf(point) });
-                    }
+                        if (sub.GatheringPoint.ValueNullable is { } point)
+                            linked.Add(point);
+                }
+
+                // A Luck-hidden item names one point of its node group, never all of them (77 of
+                // 77 such links), and it shows at every point of the group: Mythrite Ore names
+                // 31316 alone of Gorgagne Holding's six. Taking only that one point sent a run to
+                // one spot that is away half the time and gave up there.
+                if (gatheringItem.IsHidden && linked.Count > 0)
+                {
+                    var groups = linked.Select(p => p.GatheringPointBase.RowId).ToHashSet();
+                    linked.AddRange(_data.GetExcelSheet<GatheringPoint>().Where(p => groups.Contains(p.GatheringPointBase.RowId)));
+                }
+
+                foreach (var point in linked)
+                {
+                    if (!seen.Add(point.RowId)) continue;
+                    var b = point.GatheringPointBase.ValueNullable;
+                    points.Add(new GatheringPointRef(
+                        point.RowId, point.TerritoryType.RowId, b?.GatheringType.RowId ?? 99, (ushort)(b?.GatheringLevel ?? 0))
+                        { Timed = IsTimed(point.RowId), Windows = WindowsOf(point.RowId), Unlock = UnlockOf(point) });
                 }
             }
         }

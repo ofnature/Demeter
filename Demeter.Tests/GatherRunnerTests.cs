@@ -627,7 +627,8 @@ public class GatherRunnerTests
         var node = new Vector3(10, 0, 10);
         var target = Target(node);
         var world = new World();
-        var fake = new FakeTravelWorld { TerritoryId = 1187, IsMounted = true, IsInFlight = true, CanFlyHere = true, HoldsMount = true };
+        // ArriveOnMove: the step off the node to a floor beside it gets there; the saddle still holds.
+        var fake = new FakeTravelWorld { TerritoryId = 1187, IsMounted = true, IsInFlight = true, CanFlyHere = true, HoldsMount = true, ArriveOnMove = true };
         var runner = new GatherRunner(world, new Traveller(fake));
         world.PlayerPosition = fake.PlayerPosition = node + new Vector3(0, 0.5f, 0);
         world.Spawned.Add(target.NodeId);

@@ -1,6 +1,11 @@
 # Changelog
 
 <!-- LATEST-START -->
+## v0.1.19 — 2026-12-05
+
+- A hidden item is looked for at every spot of its node, not one. The game names one spot of the six at Gorgagne Holding for Mythrite Ore, and the item shows at all of them; the run went to that one spot, found it away half the time and gave the item up within seconds
+- A mount that comes to rest on the node's own spot and will not come down steps off to a floor two or three yalms beside it, still in reach, and lands there. It used to keep pressing dismount where it was: eighteen times in an afternoon, five of them given up after thirty seconds, and once a timed node lost a minute and a half
+
 ## v0.1.18 — 2026-12-05
 
 - Hidden items are gathered. Mythrite Ore at Gorgagne Holding only sometimes shows on its node; when it does not, Luck of the Mountaineer (or of the Pioneer, for a Botanist's item) is pressed once, before anything is gathered, to bring it out. The run used to spend the node on its other ores, go round its one spot twice and give the item up. When the item is already showing no GP is spent; when Luck is not learned or the GP is short, the log says so

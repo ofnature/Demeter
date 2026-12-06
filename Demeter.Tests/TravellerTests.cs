@@ -401,7 +401,7 @@ public class TravellerTests
         {
             CanFlyHere = true, HoldsMount = true, IsMounted = true, IsInFlight = true,
             PlayerPosition = Node + new Vector3(60, 20, 0),
-            NearestReachableFn = (near, _) => near,   // the floor is the point, right below
+            NearestReachableFn = (_, _) => Node,   // the floor is the point, right below, and nothing round it
         };
         var travel = new Traveller(world);
         travel.Begin(1187, Node, fly: true, land: true);
@@ -416,6 +416,37 @@ public class TravellerTests
 
         world.HoldsMount = false;
         Assert.Equal(TravelStatus.Done, Run(travel, world, ticks: 10));
+    }
+
+    [Fact]
+    public void A_descent_sat_on_the_point_steps_off_to_a_floor_beside_it_and_lands_there()
+    {
+        // Node 31459, the Sea of Clouds: the flight parked on the node's own spot, mounted and
+        // "in flight", and sixty seconds of dismount presses there did not bring it down.
+        var world = new FakeTravelWorld
+        {
+            CanFlyHere = true, HoldsMount = true, IsMounted = true, IsInFlight = true,
+            PlayerPosition = Node + new Vector3(60, 20, 0),
+            NearestReachableFn = (near, _) => near,   // mesh everywhere: the point and round it
+        };
+        var travel = new Traveller(world);
+        travel.Begin(1187, Node, fly: true, land: true);
+        TickUntilMoves(travel, world, 1);
+        world.FinishMove("goal reached", Node + new Vector3(0.3f, 0.3f, 0));   // within half a yalm of it
+
+        TickUntilMoves(travel, world, 2, max: 20);
+        Assert.Contains(world.Logged, m => m.Contains("stepping off"));
+        Assert.Equal(2, world.MoveCount);
+        var side = world.LastMoveTarget!.Value;
+        var off = Vector3.Distance(side with { Y = 0 }, Node with { Y = 0 });
+        Assert.InRange(off, 2f, 3f);                                             // off the rock, still in reach
+        Assert.True(world.LastMoveFly);
+        Assert.Equal(0f, world.LastMoveRange);                                   // to the spot itself
+
+        world.FinishMove("goal reached", side);
+        world.HoldsMount = false;
+        Assert.Equal(TravelStatus.Done, Run(travel, world, ticks: 10));
+        Assert.Equal(side, world.PlayerPosition);
     }
 
     [Fact]
