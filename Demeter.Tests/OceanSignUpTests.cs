@@ -10,7 +10,7 @@ public class OceanSignUpTests
     /// <summary>
     /// Dryskthota as recorded: a greeting, then "Register to board." first on her menu, then the
     /// routes, then a yes/no; the Duty Finder pops a little later, and Commence puts you aboard.
-    /// She turns a non-Fisher away (her menu comes back).
+    /// She turns a non-Fisher away: a word in the Talk box, then her menu again.
     /// </summary>
     private sealed class Dock : IOceanSignUpWorld
     {
@@ -47,7 +47,31 @@ public class OceanSignUpTests
         public bool TalkOpen => _stage == Stage.Greeting;
         public void AdvanceTalk() => _stage = Stage.Main;
 
-        public IReadOnlyList<string>? Menu => _stage switch
+        /// <summary>As live: a menu reads empty at first, and after a pick reads the old entries a moment longer.</summary>
+        public bool Laggy { get; set; }
+        private int _emptyReads = 2;
+        private (IReadOnlyList<string> Entries, int Reads)? _stale;
+
+        public IReadOnlyList<string>? Menu
+        {
+            get
+            {
+                if (Laggy && _stale is { } stale && stale.Reads > 0)
+                {
+                    _stale = (stale.Entries, stale.Reads - 1);
+                    return stale.Entries;
+                }
+                var menu = Live;
+                if (Laggy && menu is not null && _emptyReads > 0)
+                {
+                    _emptyReads--;
+                    return [""];
+                }
+                return menu;
+            }
+        }
+
+        private IReadOnlyList<string>? Live => _stage switch
         {
             Stage.Main => ["Register to board.", "View sailing schedule.", "Learn more about ocean fishing.", "Cancel."],
             Stage.Routes => ["Embark to the Rhotano Sea.", "Embark to the Ruby Price.", "Cancel."],
@@ -56,10 +80,12 @@ public class OceanSignUpTests
 
         public void PickMenu(int index)
         {
+            if (Live is { } was)
+                _stale = (was, 6);
             Picks.Add(index);
             if (_stage == Stage.Main)
                 _stage = index == 3 ? Stage.None
-                    : index == 0 && CurrentClassJob != HoleApproach.Fisher ? Stage.Main
+                    : index == 0 && CurrentClassJob != HoleApproach.Fisher ? Stage.Greeting   // her refusal, then the menu again (recorded)
                     : index == 0 ? Stage.Routes : Stage.None;
             else if (_stage == Stage.Routes)
             {
@@ -117,6 +143,17 @@ public class OceanSignUpTests
         Assert.Equal([0, 0], dock.Picks);     // "Register to board.", then "Embark to the Rhotano Sea."
         Assert.Equal(0, dock.Route);
         Assert.True(dock.Aboard);
+    }
+
+    [Fact]
+    public void A_menu_still_loading_or_still_showing_the_last_pick_is_waited_out()
+    {
+        var (signUp, dock, _) = Make();
+        dock.Laggy = true;
+        signUp.Begin(OceanRoute.Indigo);
+        Assert.Equal(OceanSignUpState.Done, Run(signUp, dock));
+        Assert.Equal([0, 0], dock.Picks);
+        Assert.Equal(0, dock.Route);
     }
 
     [Fact]

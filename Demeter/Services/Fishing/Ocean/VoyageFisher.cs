@@ -21,9 +21,10 @@ public enum VoyageFisherState { Idle, Waiting, Walking, Baiting, Fishing, Done }
 /// failed hook), as in Hole Fishing.</item>
 /// </list>
 /// Between stops the game takes the rod away; the session in hand is let go and a new one starts at
-/// the next stop. When a stop's first cast will not go in, the character is off the rail: it walks
-/// to a rail point known for this boat (<see cref="RailPoints"/>) and casts again; with none known, or
-/// none reached, it asks for the rail and tries again every few seconds.
+/// the next stop. At each stop, before the first cast, the character walks to the rail point known
+/// for this boat (<see cref="RailPoints"/>) when it is not there already. A first cast refused at the
+/// rail is the stop still opening (live, 2026-12-06: refused six seconds in) and is tried again
+/// shortly; refused off the rail, with no point known or none reached, it asks for the rail.
 /// </summary>
 public sealed class VoyageFisher
 {
@@ -52,6 +53,10 @@ public sealed class VoyageFisher
     private readonly Func<bool> _freeTrial;
     private readonly FishStand? _stand;
     private readonly Func<uint> _territory;
+    private readonly Func<Vector3> _position;
+
+    /// <summary>Within this of the rail point the character is at the rail (the walk's own arrival is 2 yalms).</summary>
+    private const float RailNear = 2f;
     private readonly Dictionary<uint, int> _landed = new();
     private bool _walking;
     private int _walkedAt = -1;
@@ -78,10 +83,11 @@ public sealed class VoyageFisher
     /// <param name="wanted">Whether to fish a voyage now: the Ocean Fishing mode is chosen.</param>
     public VoyageFisher(IOceanVoyageSource voyage, IHoleFishingWorld world, FishSession session, FishCatalog fish,
         Func<uint, IReadOnlyList<uint>> fishAt, Func<uint, string> nameOf, Func<bool> wanted, Func<bool>? freeTrial = null,
-        FishStand? stand = null, Func<uint>? territory = null)
+        FishStand? stand = null, Func<uint>? territory = null, Func<Vector3>? position = null)
     {
         _stand = stand;
         _territory = territory ?? (() => 0);
+        _position = position ?? (() => Vector3.Zero);
         _voyage = voyage;
         _world = world;
         _session = session;
@@ -253,6 +259,14 @@ public sealed class VoyageFisher
         if (now < _retryAt || _world.IsOccupied)
             return State;
 
+        // The stop's first cast is made from the rail: walk there first when not at it (once a stop).
+        if (!_castThisStop && _walkedAt != reading.Zone && OffRail() is { } railPoints)
+        {
+            WalkToRail(reading, railPoints, "walking to the rail before the first cast");
+            if (_walking)
+                return State;
+        }
+
         var bait = BaitsFor(spot, reading.TimeOfDay, _fish, _fishAt, _freeTrial()).FirstOrDefault(b => _world.ItemCount(b) > 0);
         if (bait == 0)
         {
@@ -324,7 +338,8 @@ public sealed class VoyageFisher
         _retryAt = default;
         State = VoyageFisherState.Waiting;
         Status = "Aboard";
-        _world.Log($"Ocean fishing: aboard {reading.RouteName} — fishing the voyage.");
+        // Boarded at the start, the route is not set yet (it reads row 0, no name).
+        _world.Log($"Ocean fishing: aboard{(reading.RouteName.Length > 0 ? $" {reading.RouteName}" : string.Empty)} — fishing the voyage.");
     }
 
     /// <summary>Our session has ended by itself: what landed is kept, and a refused cast tried again.</summary>
@@ -341,19 +356,18 @@ public sealed class VoyageFisher
             Status = "The stop is ending";
             _retryAt = now + RetryWait;
         }
-        else if (_session.Code == FishSessionCode.CannotFishHere && _walkedAt != reading.Zone && _stand is { } stand
-                 && RailPoints.TryGetValue(_territory(), out var rail))
+        else if (_session.Code == FishSessionCode.CannotFishHere && _stand is not null && RailPoints.ContainsKey(_territory())
+                 && OffRail() is null)
+        {
+            // At the rail already: the stop is still opening, and casts are not taken yet.
+            Status = "Waiting for the stop to take casts";
+            _retryAt = now + ShortRetry;
+        }
+        else if (_session.Code == FishSessionCode.CannotFishHere && _walkedAt != reading.Zone && OffRail() is { } rail)
         {
             // Off the rail: walk there (once a stop) and cast again.
-            _walkedAt = reading.Zone;
-            if (stand.Begin(new FishStandRequest { RequestedBy = "Ocean fishing", Points = [.. rail] }))
-            {
-                _walking = true;
-                State = VoyageFisherState.Walking;
-                Status = "Walking to the rail";
-                _world.Log("Ocean fishing: the cast did not go in — walking to the rail.");
-            }
-            else
+            WalkToRail(reading, rail, "the cast did not go in — walking to the rail");
+            if (!_walking)
                 _retryAt = now + ShortRetry;
         }
         else if (_session.Code == FishSessionCode.CannotFishHere)
@@ -368,6 +382,25 @@ public sealed class VoyageFisher
         }
         else if (_session.Code is not (FishSessionCode.None or FishSessionCode.NoBait))
             _retryAt = now + ShortRetry;
+    }
+
+    /// <summary>This boat's rail point when one is known and the character is not at it; null otherwise.</summary>
+    private IReadOnlyList<StandPointRequest>? OffRail()
+        => _stand is not null && RailPoints.TryGetValue(_territory(), out var rail)
+           && rail.All(p => Vector3.Distance(_position(), p.Position) > RailNear)
+            ? rail
+            : null;
+
+    private void WalkToRail(VoyageReading reading, IReadOnlyList<StandPointRequest> rail, string why)
+    {
+        _walkedAt = reading.Zone;
+        if (!_stand!.Begin(new FishStandRequest { RequestedBy = "Ocean fishing", Points = [.. rail] }))
+            return;
+        _walking = true;
+        State = VoyageFisherState.Walking;
+        Status = "Walking to the rail";
+        var at = _position();
+        _world.Log($"Ocean fishing: {why} (from {at.X:F1}, {at.Y:F1}, {at.Z:F1}).");
     }
 
     /// <summary>Let go of our session (the game has taken the rod, or we were stopped), keeping what landed.</summary>

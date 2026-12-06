@@ -87,6 +87,14 @@ public sealed class OceanSignUp
     private DateTime _lastPress;
     private List<string>? _firstMenu;
     private int _picks;
+
+    /// <summary>
+    /// The menu last picked from, until it is seen gone or changed: the same window shows the next
+    /// menu, and for a moment after a pick it still reads the old entries (live, 2026-12-06).
+    /// </summary>
+    private List<string>? _picked;
+    private int _pickedIndex;
+    private DateTime _pickedAt;
     private bool _saidPop;
 
     public OceanSignUp(IOceanSignUpWorld world, ITravel travel, Func<bool> aboard, BaitBuyer? buyer = null,
@@ -114,6 +122,7 @@ public sealed class OceanSignUp
         _route = route;
         _firstMenu = null;
         _picks = 0;
+        _picked = null;
         _saidPop = false;
         _lastPress = default;
         _tried.Clear();
@@ -250,16 +259,32 @@ public sealed class OceanSignUp
             Enter(OceanSignUpState.Queued);
             return;
         }
+        var shown = _world.Menu?.ToList();
+        if (shown is null)
+            _picked = null;   // the last menu is gone (a Talk box, or nothing): whatever shows next is new
         if (_world.TalkOpen)
         {
             _lastPress = now;
             _world.AdvanceTalk();
             return;
         }
-        if (_world.Menu is { } menu)
+        if (shown is { } menu)
         {
-            _lastPress = now;
-            Pick(menu.ToList());
+            if (menu.All(string.IsNullOrWhiteSpace))
+                return;   // still loading
+            if (_picked is { } old && old.SequenceEqual(menu))
+            {
+                // Still the menu just picked from; a pick that did not take is pressed again.
+                if (now - _pickedAt > TalkRetry)
+                {
+                    _lastPress = _pickedAt = now;
+                    _world.PickMenu(_pickedIndex);
+                }
+                return;
+            }
+            _lastPress = _pickedAt = now;
+            _picked = menu;
+            Pick(menu);
             return;
         }
         if (_picks == 0 && (_lastPress == default || now - _lastPress > TalkRetry))
@@ -281,7 +306,7 @@ public sealed class OceanSignUp
                 _firstMenu = menu;
                 _world.Log($"Dryskthota: {entries} — registering.");
                 Status = "Registering";
-                _world.PickMenu(0);
+                _world.PickMenu(_pickedIndex = 0);
                 break;
             case 1 when _firstMenu is { } first && first.SequenceEqual(menu):
                 Close(menu, "Dryskthota turned the sign-up down (her menu came back)");
@@ -293,7 +318,7 @@ public sealed class OceanSignUp
                     _world.Log("Ocean fishing: the Ruby route is not offered — boarding Indigo.");
                 _world.Log($"Dryskthota: {entries} — picking \"{menu[index]}\".");
                 Status = "Picking the route";
-                _world.PickMenu(index);
+                _world.PickMenu(_pickedIndex = index);
                 break;
             default:
                 Close(menu, $"Dryskthota asked something unexpected ({entries})");

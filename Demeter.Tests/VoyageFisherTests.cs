@@ -27,6 +27,9 @@ public class VoyageFisherTests
     {
         public bool NoWay { get; set; }
         public Action Arrived { get; set; } = () => { };
+
+        /// <summary>Where the character stands; boarding leaves it mid-deck.</summary>
+        public Vector3 Position { get; set; } = new(3.88f, 6.71f, -2.77f);
         public List<Vector3> Destinations { get; } = [];
         public TravelStatus Status { get; private set; }
         public string FailReason => NoWay ? "no path on the deck" : string.Empty;
@@ -44,6 +47,7 @@ public class VoyageFisherTests
                 return Status;
             if (NoWay)
                 return Status = TravelStatus.Failed;
+            Position = Destinations[^1];
             Arrived();
             return Status = TravelStatus.Done;
         }
@@ -73,7 +77,8 @@ public class VoyageFisherTests
         var fisher = new VoyageFisher(boat, pond, session, catalog,
             spot => spot == Normal ? [DayFish, KrillA, KrillB] : spot == Spectral ? [SpectralFish] : [],
             id => $"item {id}", () => mode, () => freeTrial,
-            deck is null ? null : new FishStand(pond, deck, () => territory, () => Vector3.Zero), () => territory);
+            deck is null ? null : new FishStand(pond, deck, () => territory, () => deck.Position), () => territory,
+            () => deck?.Position ?? Vector3.Zero);
         foreach (var bait in new[] { Ragworm, Krill, PlumpWorm, Lure })
             pond.Script[bait] = new(Enumerable.Range(0, 200).Select(i => (bait == PlumpWorm ? SpectralFish : KrillA, 4.0 + i % 3)));
         return new Setup(fisher, session, pond, boat, () => mode);
@@ -228,6 +233,35 @@ public class VoyageFisherTests
         Assert.True(Until(s, () => s.Pond.Hooked.Count >= 1));
         Assert.Equal([new Vector3(6.98f, 5.24f, -17.20f)], deck.Destinations);
         Assert.Contains(s.Pond.Logged, m => m.Contains("walking to the rail"));
+        Assert.DoesNotContain(s.Pond.Logged, m => m.Contains("stand at the ship's rail"));
+    }
+
+    [Fact]
+    public void Off_the_rail_it_walks_there_before_the_first_cast_even_where_a_cast_would_go_in()
+    {
+        var deck = new Deck();
+        var s = Make(deck: deck);
+        s.Pond.Bag[Krill] = 99;
+        s.Boat.At(VoyageStatus.Fishing);
+
+        Assert.True(Until(s, () => s.Pond.Hooked.Count >= 1));
+        Assert.Single(deck.Destinations);
+        Assert.Contains(s.Pond.Logged, m => m.Contains("walking to the rail before the first cast"));
+    }
+
+    [Fact]
+    public void At_the_rail_a_refused_first_cast_is_the_stop_still_opening_not_the_rail()
+    {
+        var deck = new Deck { Position = new Vector3(6.5f, 5.24f, -16.8f) };   // stood there already
+        var s = Make(deck: deck);
+        s.Pond.Bag[Krill] = 99;
+        s.Pond.NoWater = true;   // the stop's first seconds (live: refused six seconds in)
+        s.Boat.At(VoyageStatus.Fishing);
+
+        Assert.True(Until(s, () => s.Fisher.Status == "Waiting for the stop to take casts"));
+        s.Pond.NoWater = false;
+        Assert.True(Until(s, () => s.Pond.Hooked.Count >= 1));
+        Assert.Empty(deck.Destinations);
         Assert.DoesNotContain(s.Pond.Logged, m => m.Contains("stand at the ship's rail"));
     }
 

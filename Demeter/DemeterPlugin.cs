@@ -208,7 +208,7 @@ public sealed class DemeterPlugin : IDalamudPlugin
                 () => _config.Enabled && _config.Mode == DemeterMode.OceanFishing,
                 () => Condition[Dalamud.Game.ClientState.Conditions.ConditionFlag.OnFreeTrial],
                 new FishStand(holeWorld, new Traveller(_game), () => _game.TerritoryId, () => _game.PlayerPosition),
-                () => _game.TerritoryId);
+                () => _game.TerritoryId, () => _game.PlayerPosition);
             // The sell list is sold at the same merchant: ordinary fish to the vendor, a spectral current's
             // fish (the ones the IKDSpot sheet puts only at a SpotSub) kept back for desynthesis.
             try
