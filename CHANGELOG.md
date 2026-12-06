@@ -1,6 +1,12 @@
 # Changelog
 
 <!-- LATEST-START -->
+## v0.1.23 — 2026-12-06
+
+- The sign-up at Dryskthota goes through. Her menu was read before its entries had loaded, and again while it still showed the entries just picked from, and the sign-up gave up ("Dryskthota asked something unexpected"). A menu is now waited out until it loads, and after a pick until it goes or changes; a pick that does not take is pressed again
+- Aboard, the character walks to the rail at the start of each stop, before the first cast, when it is not already there. It used to walk only after a cast was refused, and so fished from wherever it boarded
+- A first cast refused while standing at the rail is the stop still opening (the game takes no casts for its first few seconds): it is tried again every three seconds, without asking you to stand at the rail
+- On boarding before the route is set, the log no longer reads "aboard  —"
 ## v0.1.22 — 2026-12-06
 
 - Ocean Fishing: "Queue for the next boat" on the Ocean Fishing tab books one voyage. When its sign-up opens, Demeter makes up the bait, goes to Dryskthota on the Limsa Lominsa Lower Decks as a Fisher, registers for the chosen route and commences the Duty Finder's pop. The queue is kept through a reload and lets go once boarded, stopped, or when the window closes without it
