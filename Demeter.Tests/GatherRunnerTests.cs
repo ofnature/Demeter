@@ -129,9 +129,13 @@ public class GatherRunnerTests
 
         public int Interacts { get; private set; }
 
+        /// <summary>Clicks the game takes and does nothing with, as one right after landing can be.</summary>
+        public int LostClicks { get; set; }
+
         public bool TryInteractWithDataId(uint dataId)
         {
             Interacts++;
+            if (LostClicks > 0) { LostClicks--; return true; }
             if (!Spawned.Contains(dataId)) return false;
             if (OpensAt is { } real && Vector3.Distance(real, PlayerPosition) > OpensWithin) return false;
             NodeOpen = true;
@@ -672,6 +676,25 @@ public class GatherRunnerTests
     }
 
     [Fact]
+    public void A_node_is_not_asked_in_the_hop_off_a_landed_mount_which_raises_no_jumping_flag()
+    {
+        // 22:09:40.843 Mounted cleared, 22:09:41.269 "Opening node 31322", and the game answered
+        // "Unable to execute command while jumping" with no Jumping condition ever raised.
+        var target = Target(new Vector3(10, 0, 10));
+        var (runner, world) = Ready(target);
+        world.IsMounted = true;
+        runner.Begin(target, count: 1, minimumCollectability: 0);
+        runner.Tick();
+
+        world.IsMounted = false;                                   // landed: the mount is off, the hop is not
+        for (var i = 0; i < 5; i++) { runner.Tick(); world.Advance(0.25); }   // 1.25 s
+        Assert.Equal(0, world.Interacts);
+
+        for (var i = 0; i < 8 && world.Interacts == 0; i++) { runner.Tick(); world.Advance(0.25); }
+        Assert.Equal(1, world.Interacts);
+    }
+
+    [Fact]
     public void A_class_with_no_gearset_waits_while_one_is_saved_however_long_it_takes()
     {
         var target = Target(new Vector3(10, 0, 10)) with { ClassJobId = 17 };
@@ -824,6 +847,24 @@ public class GatherRunnerTests
         Assert.Equal(node, fake.LastMoveTarget);
         Assert.Contains(world.Log, l => l.Contains("closing in"));
         Assert.DoesNotContain(world.Log, l => l.Contains("came back"));
+    }
+
+    [Fact]
+    public void A_click_on_a_node_right_beside_that_goes_nowhere_is_made_again_not_waited_out()
+    {
+        // 88 of 1,331 openings on the roommate's v0.1.15 to v0.1.18: "would not open after 1
+        // attempt(s) — 1.1y away, mounted=False, last interact returned True", twelve seconds gone,
+        // and the very next click opened it.
+        var here = new Vector3(10, 0, 10);
+        var target = Target(here);
+        var (runner, world) = Ready(target);
+        world.LostClicks = 1;
+        runner.Begin(target, count: 1, minimumCollectability: 0);
+        for (var i = 0; i < 20 && runner.State is not (GatherRunState.Working or GatherRunState.Faulted); i++) { runner.Tick(); world.Advance(0.5); }
+
+        Assert.Equal(GatherRunState.Working, runner.State);   // within ten seconds, not after twelve
+        Assert.Equal(2, world.Interacts);
+        Assert.DoesNotContain(world.Log, l => l.Contains("would not open"));
     }
 
     [Fact]

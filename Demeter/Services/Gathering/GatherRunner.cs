@@ -232,11 +232,28 @@ public sealed class GatherRunner
     /// <summary>One ask per visit, as GatherBuddy does. Repeats are what wedge a client.</summary>
     private const int MaxOpens = 1;
 
+    /// <summary>
+    /// Right beside the node, a second ask once the first has gone nowhere. A click straight after
+    /// landing can be taken and come to nothing: 88 of 1,331 openings on the roommate's v0.1.15 to
+    /// v0.1.18 sat out the whole twelve seconds that way, and the next click opened 74 of them at
+    /// once. It goes <see cref="OpenRetry"/> after the first, with no gathering begun — the gap
+    /// that wedged a client is the second or so before the game says it has.
+    /// </summary>
+    private const int MaxOpensBeside = 2;
+
     /// <summary>How level with a node you have to be. GatherBuddy uses three.</summary>
     private const float VerticalReach = 3f;
 
     /// <summary>How long to let a stop land before interacting. A frame would do; this is safe.</summary>
     private static readonly TimeSpan SettleAfterStopping = TimeSpan.FromMilliseconds(400);
+
+    /// <summary>
+    /// How long after the mount comes off before the node is asked for. Landing off a flying mount
+    /// is a hop the game calls jumping ("Unable to execute command while jumping") yet raises no
+    /// Jumping condition for, so <c>IsJumping</c> cannot see it. Twice on 2026-12-05 the ask went
+    /// 0.42 s after Mounted cleared and was refused; asks two seconds or more after were taken.
+    /// </summary>
+    private static readonly TimeSpan LandingHop = TimeSpan.FromSeconds(1.5);
     private static readonly TimeSpan MoveWait = TimeSpan.FromMinutes(3);
     private static readonly TimeSpan ActionGap = TimeSpan.FromSeconds(1);
 
@@ -320,6 +337,8 @@ public sealed class GatherRunner
     private bool _fromShort;
     private bool _lastOpenAccepted;
     private DateTime _stoppedAt;
+    private bool _mountSeen;
+    private DateTime _dismountedAt;
     private DateTime _slotChosenAt;
     private GatherRunState _afterClose = GatherRunState.Done;
 
@@ -552,6 +571,14 @@ public sealed class GatherRunner
 
     public GatherRunState Tick()
     {
+        if (_world.IsMounted)
+            _mountSeen = true;
+        else if (_mountSeen)
+        {
+            _mountSeen = false;
+            _dismountedAt = _world.UtcNow;
+        }
+
         // A node left with gathers on it asks first, and nothing else moves until that is answered.
         if (_leftAt != default && _world.NodeOpen && _world.UtcNow - _leftAt < LeavePromptWait
             && _world.UtcNow - _confirmedAt > ActionGap && _world.ConfirmLeavingNode())
@@ -860,10 +887,12 @@ public sealed class GatherRunner
             return;
         }
 
-        if (_world.IsOccupied || _world.IsJumping || _world.UtcNow - _lastAction < OpenRetry)
+        if (_world.IsOccupied || _world.IsJumping || _world.UtcNow - _lastAction < OpenRetry
+            || _world.UtcNow - _dismountedAt < LandingHop)
             return;
 
-        if (_opens >= MaxOpens)
+        var maxOpens = !_fromShort && _world.DistanceToDataId(_currentNode) is <= CloseReach ? MaxOpensBeside : MaxOpens;
+        if (_opens >= maxOpens)
             return; // out of tries; the phase clock ends it rather than another keypress
 
         // Stop, and let the stop land before asking. GatherBuddy is explicit about this — it

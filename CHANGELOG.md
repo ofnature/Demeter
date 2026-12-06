@@ -1,6 +1,11 @@
 # Changelog
 
 <!-- LATEST-START -->
+## v0.1.20 — 2026-12-05
+
+- A node is not asked for in the hop off a mount that has just landed. The game refuses it ("Unable to execute command while jumping") but raises no jumping flag for that hop, so the v0.1.15 check never saw it; the ask now waits a second and a half after the mount comes off
+- Right beside a node, a click that comes to nothing is made once more four seconds later. It used to wait out twelve seconds and move on, and the very next click opened the node: 88 times in 1,331 openings
+
 ## v0.1.19 — 2026-12-05
 
 - A hidden item is looked for at every spot of its node, not one. The game names one spot of the six at Gorgagne Holding for Mythrite Ore, and the item shows at all of them; the run went to that one spot, found it away half the time and gave the item up within seconds
