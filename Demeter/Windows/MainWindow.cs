@@ -24,7 +24,8 @@ public sealed record MainWindowDeps(
     Action? OpenDebug,
     Action StopAll,
     Action ShowLog,
-    OceanPanel Ocean);
+    OceanPanel Ocean,
+    HoleFishingPanel HoleFishing);
 
 /// <summary>
 /// The main window: what Demeter is doing and for whom, a Stop, the way to the gather lists, and
@@ -86,6 +87,8 @@ public sealed class MainWindow : DemeterWindow
                     SetMode(DemeterMode.Gathering);
                 if (SidebarTab.Draw("Ocean Fishing", FontAwesomeIcon.Ship, Cfg.Mode == DemeterMode.OceanFishing))
                     SetMode(DemeterMode.OceanFishing);
+                if (SidebarTab.Draw("Hole Fishing", FontAwesomeIcon.Fish, Cfg.Mode == DemeterMode.HoleFishing))
+                    SetMode(DemeterMode.HoleFishing);
             }
             ImGui.EndChild();
             ImGui.SameLine();
@@ -93,6 +96,8 @@ public sealed class MainWindow : DemeterWindow
             {
                 if (Cfg.Mode == DemeterMode.OceanFishing)
                     _d.Ocean.Draw();
+                else if (Cfg.Mode == DemeterMode.HoleFishing)
+                    _d.HoleFishing.Draw();
                 else
                     DrawGathering();
             }

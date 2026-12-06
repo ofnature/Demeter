@@ -211,6 +211,9 @@ public sealed class GatherRunner
 
     /// <summary>The elemental shards, crystals and clusters: items 2 to 19.</summary>
     private static bool IsCrystal(uint itemId) => itemId is >= 2 and <= 19;
+
+    /// <summary>The rows a node's window has.</summary>
+    private const int NodeSlots = 8;
     private static readonly TimeSpan OpenWait = TimeSpan.FromSeconds(12);
 
     /// <summary>
@@ -406,6 +409,13 @@ public sealed class GatherRunner
         var (luck, name) = _target.ClassJobId == GatheringAbilities.Botanist
             ? (LuckOfThePioneer, "Luck of the Pioneer")
             : (LuckOfTheMountaineer, "Luck of the Mountaineer");
+        // Every one of the eight rows already holds something — another hidden item (a timeworn
+        // map) can take the row ours would show in — so Luck has nowhere to put it: 200 GP for nothing.
+        if (_world.NodeItems.Count >= NodeSlots)
+        {
+            _world.Log($"Item {_itemId} is hidden on node {_currentNode} and not showing — the node's {NodeSlots} rows are full, so {name} is not pressed.");
+            return false;
+        }
         if (_world.WhyCannotUse(luck) is { } why)
         {
             _world.Log($"Item {_itemId} is hidden on node {_currentNode} and not showing — {name} would reveal it, but {why}.");

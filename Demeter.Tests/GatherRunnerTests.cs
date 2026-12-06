@@ -463,6 +463,27 @@ public class GatherRunnerTests
         Assert.Equal(12551u, world.Pressed[0]);
     }
 
+    [Fact]
+    public void A_hidden_item_on_a_node_whose_eight_rows_are_full_is_not_looked_for_with_luck()
+    {
+        // A Timeworn Dragonskin Map showing in the hidden row and seven ores besides: Luck had
+        // nowhere to put the item and spent 200 GP for nothing.
+        var target = Target(new Vector3(10, 0, 10)) with { Hidden = true };
+        var (runner, world) = Ready(target);
+        world.PlainNode = true;
+        world.Integrity = 4;
+        world.Gp = 600;
+        world.Offers = [17558, 12551, 12552, 12553, 5, 12554, 12555, 12556];
+        world.HiddenRow = 44850;
+        runner.Begin(target, count: 4, minimumCollectability: 0);
+        for (var i = 0; i < 20 && world.Pressed.Count < 1; i++) { runner.Tick(); world.Advance(1.5); }
+
+        Assert.DoesNotContain(4081u, world.Actions);
+        Assert.Equal(600, world.Gp);
+        Assert.Contains(world.Log, m => m.Contains("rows are full"));
+        Assert.NotEmpty(world.Pressed);                                  // the node is spent as before
+    }
+
     /// <summary>A timed node's spots are looked at once: nothing up at any of them means it was worked this window.</summary>
     [Fact]
     public void A_timed_node_that_is_not_up_is_looked_for_once_round_not_twice()

@@ -55,6 +55,8 @@ public sealed class DemeterPlugin : IDalamudPlugin
     private readonly FishingRun _fishing = null!;
     private readonly GameFisherWorld _fisherWorld = null!;
     private readonly FishSession _session = null!;
+    private readonly HoleFishing _holeFishing = null!;
+    private readonly MenuRecorder _recorder = null!;
     private readonly FishGateway _fishGate = null!;
     private readonly FishScores _scores = null!;
     private readonly FishStand _stand = null!;
@@ -156,6 +158,27 @@ public sealed class DemeterPlugin : IDalamudPlugin
             ], message => Warn(message));
             _session = new FishSession(_fisherWorld, () => _game.CurrentClassJob == HoleApproach.Fisher, fish, spots.ItemName,
                 abilities.Knows, _scores, () => _fisherWorld.CosmicMission, () => _fisherWorld.CosmicScore);
+            // "/demeter record": what the game shows and sends while you click through a vendor or the saddlebag by hand.
+            _recorder = new MenuRecorder(GameInterop, ObjectTable, TargetManager, spots.ItemName, PluginInterface.ConfigDirectory.FullName);
+            var saddlebag = new GameSaddlebag(_game, GameGui, DataManager, message => Say(message));
+            // The Hole Fishing mode: a hole fished dry for EXP, stand point after stand point, manuals kept up.
+            _holeFishing = new HoleFishing(_fisherWorld, _approach, _session, fish, spots.FishAt, holes, spots.ItemName,
+                () => _config.SurvivalManualUsed.TryGetValue(PlayerState.ContentId, out var used) ? used : null,
+                at =>
+                {
+                    _config.SurvivalManualUsed[PlayerState.ContentId] = at;
+                    SaveConfig();
+                },
+                // A free trial fishes on the Versatile Lure first: lost only on a failed hook, and its gil is capped.
+                () => Condition[Dalamud.Game.ClientState.Conditions.ConditionFlag.OnFreeTrial],
+                // Lures bought at the Limsa docks when the run would fish on them and is short.
+                new BaitBuyer(new GameBaitShop(_game, GameGui, ObjectTable, message => Say(message)), new Traveller(_game),
+                    shop => DataManager.GetExcelSheet<Lumina.Excel.Sheets.GilShop>().GetRowOrDefault(shop)?.Name.ExtractText() ?? string.Empty,
+                    spots.ItemName,
+                    item => DataManager.GetExcelSheet<Lumina.Excel.Sheets.Item>().GetRowOrDefault(item)?.PriceMid ?? 0),
+                () => _config.LureStock,
+                // The hole's baits and lures in the chocobo saddlebag are taken out before anything is bought.
+                new SaddlebagFetch(saddlebag, spots.ItemName));
             // Phase 4: fish go wherever gathered items go — the lists, Hephaestus's and Odysseus's gates.
             var fisher = new FishGatherer(fish, spots, holes, _fishing, MemoryFor, _game.LevelOfJob, abilities.Knows)
             {
@@ -192,7 +215,7 @@ public sealed class DemeterPlugin : IDalamudPlugin
                 () => _lists.State == GatherListRunState.Running || _items.IsRunning || FishingBusy,
                 message => Say(message));
             _fishGate = new FishGateway(_session, _stand, () => _config.Enabled,
-                () => _lists.State == GatherListRunState.Running || _items.IsRunning || _approach.Busy || _fishing.Busy,
+                () => _lists.State == GatherListRunState.Running || _items.IsRunning || _approach.Busy || _fishing.Busy || _holeFishing.Busy,
                 message => Say(message));
 
             _fishWindow = new FishWindow(fish, spots, holes, _approach, GoToHole, FishHere, _fishing,
@@ -215,7 +238,17 @@ public sealed class DemeterPlugin : IDalamudPlugin
                 StopAll, ShowLogFile,
                 new OceanPanel(new OceanPanelDeps(_config, SaveConfig, new GameOceanVoyage(DataManager),
                     () => _game.IsAttuned(KuganeAetheryte), () => _game.IsQuestComplete(OceanPanel.UnlockQuest),
-                    () => _game.LevelOfJob(GatherReadiness.Fisher)))));
+                    () => _game.LevelOfJob(GatherReadiness.Fisher))),
+                new HoleFishingPanel(new HoleFishingPanelDeps(_config, SaveConfig, _holeFishing, spots, holes, fish,
+                    () => _game.LevelOfJob(GatherReadiness.Fisher),
+                    hole => hole.TerritoryId == _game.TerritoryId
+                            || holes.StandsAt(hole.Id) is { Count: > 0 } stands && _game.RouteTo(hole.TerritoryId, stands[0].Position) is not null,
+                    _fisherWorld.ItemCount, _fisherWorld.HasStatus,
+                    () => _config.SurvivalManualUsed.TryGetValue(PlayerState.ContentId, out var used) ? used : null,
+                    () => _lists.State == GatherListRunState.Running || _items.IsRunning || FishingBusy,
+                    hole => FishHoleDry(hole, holes.StandsAt(hole.Id)),
+                    () => Condition[Dalamud.Game.ClientState.Conditions.ConditionFlag.OnFreeTrial],
+                    saddlebag.Remembered))));
 
             _ipc = new DemeterIpc(PluginInterface, IsBusy, RequestStopAfterRun, _gateway, _items, _fishGate, ToggleLists);
 
@@ -260,7 +293,7 @@ public sealed class DemeterPlugin : IDalamudPlugin
 
             CommandManager.AddHandler(CommandMain, new CommandInfo(OnCommand)
             {
-                HelpMessage = "Open Demeter. \"/demeter lists\" the gather lists, \"/demeter fish\" when and how a fish is caught, \"/demeter stop\" stops gathering"
+                HelpMessage = "Open Demeter. \"/demeter lists\" the gather lists, \"/demeter fish\" when and how a fish is caught, \"/demeter stop\" stops gathering, \"/demeter record\" records what you click through by hand (again to stop)"
 #if DEBUG
                               + ", \"/demeter debug\" the gathering probes"
 #endif
@@ -370,6 +403,7 @@ public sealed class DemeterPlugin : IDalamudPlugin
         _ipc?.Dispose();
         _itemMenu?.Dispose();
         _fisherWorld?.Dispose();
+        _recorder?.Dispose();
         try { _dockLayout?.Dispose(); } catch { }
         _ownLog?.Dispose();
     }
@@ -393,7 +427,9 @@ public sealed class DemeterPlugin : IDalamudPlugin
         _homeCommand = null;
         _lists.RequestStopAfterRun();
         _items.RequestStopAfterRun();
-        if (_session.Busy)
+        if (_holeFishing.Busy)
+            _holeFishing.StopAfterCast();
+        else if (_session.Busy)
             _session.Stop();
         if (_stand.Busy)
             _stand.Cancel();
@@ -408,7 +444,8 @@ public sealed class DemeterPlugin : IDalamudPlugin
     }
 
     /// <summary>Going to a hole, or fishing at one — whoever started it.</summary>
-    private bool FishingBusy => _approach?.Busy == true || _fishing?.Busy == true || _session?.Busy == true || _stand?.Busy == true;
+    private bool FishingBusy => _approach?.Busy == true || _fishing?.Busy == true || _session?.Busy == true || _stand?.Busy == true
+                                || _holeFishing?.Busy == true;
 
     /// <summary>"The fish sense something amiss. Perhaps it is time to try another location."</summary>
     private const uint AmissLogMessage = 3516;
@@ -490,6 +527,15 @@ public sealed class DemeterPlugin : IDalamudPlugin
         Say($"Fishing {fish.Name} ×{count} at {hole.Name} ({hole.ZoneName}).");
     }
 
+    /// <summary>The Hole Fishing mode's "Fish it dry": to the hole, every bite hooked, stand point after stand point.</summary>
+    private void FishHoleDry(FishingHole hole, IReadOnlyList<StandPoint> recorded)
+    {
+        if (!_config.Enabled || _lists.State == GatherListRunState.Running || _items.IsRunning || FishingBusy)
+            return;
+        _holeFishing.Begin(hole, recorded, MemoryFor(hole.Id));
+        Say($"Fishing {hole.Name} ({hole.ZoneName}) dry.");
+    }
+
     /// <summary>The Fish window's "Go there": Fisher on, to the hole, a test cast, reeled in.</summary>
     private void GoToHole(FishingHole hole, IReadOnlyList<StandPoint> recorded)
     {
@@ -503,6 +549,7 @@ public sealed class DemeterPlugin : IDalamudPlugin
 
     private void OnFrameworkUpdate(IFramework framework)
     {
+        _recorder.Update();
         _gatherer.Enabled = _config.Enabled;
 
         if (!_config.Enabled)
@@ -525,6 +572,13 @@ public sealed class DemeterPlugin : IDalamudPlugin
             catch (Exception ex) { Warn($"Fish scores could not be saved: {ex.Message}"); }
         }
 #endif
+
+        // The Hole Fishing mode: it ticks its own approach and fishing session.
+        if (_holeFishing.Busy)
+        {
+            _holeFishing.Tick();
+            return;
+        }
 
         // Walking to a place a gate caller chose (or the Fish window's mark).
         if (_stand.Busy)
@@ -722,6 +776,7 @@ public sealed class DemeterPlugin : IDalamudPlugin
     private void StopAll()
     {
         _confirmReturnUntil = null;
+        _holeFishing.Cancel();
         if (_session.Busy)
             _session.Cancel();
         _stand.Cancel();
@@ -748,6 +803,9 @@ public sealed class DemeterPlugin : IDalamudPlugin
                 break;
             case "stop":
                 StopAll();
+                break;
+            case "record":
+                Say(_recorder.Toggle());
                 break;
 #if DEBUG
             case "debug":

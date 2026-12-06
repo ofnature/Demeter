@@ -1,6 +1,16 @@
 # Changelog
 
 <!-- LATEST-START -->
+## v0.1.21 — 2026-12-06
+
+- Hole Fishing: a new tab that fishes one hole dry, for experience while levelling. Pick a hole at or under your Fisher level; the run goes there, puts on the best bait for it (what its fish are caught with, then what has bitten there before), and fishes every stand point in turn until the fish sense something amiss at the last one. Running out of a bait switches to the next one held
+- Survival manuals are read before fishing and kept up: the Squadron manual whenever it has worn off, the Revised and Commercial ones once each eighteen hours (they show no status, so Demeter remembers when it read one, per character)
+- The Versatile Lure is a fallback, used when no better bait is held. A free trial character uses it first instead, since it is lost only when a hook fails
+- Versatile Lures are bought when needed: from the Merchant & Mender on the Limsa Lominsa Lower Decks, only as many as the gil pays for, up to the stock set on the tab (20 by default). A free trial character tops up below five; any other buys only when it holds no bait for the hole at all
+- Bait for the hole and Versatile Lures are taken out of the chocobo saddlebag first, when the game remembers some there
+- "/demeter record" writes down what the game shows and sends while you click through something by hand, into the recordings folder beside Demeter's settings. Again to stop
+- Luck of the Mountaineer (or of the Pioneer) is not pressed for a hidden item on a node whose eight rows are already full: another hidden item, such as a timeworn map, can take the row, and the 200 GP went for nothing
+
 ## v0.1.20 — 2026-12-05
 
 - A node is not asked for in the hop off a mount that has just landed. The game refuses it ("Unable to execute command while jumping") but raises no jumping flag for that hop, so the v0.1.15 check never saw it; the ask now waits a second and a half after the mount comes off

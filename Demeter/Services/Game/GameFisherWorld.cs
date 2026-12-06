@@ -38,7 +38,7 @@ namespace Demeter.Services.Game;
 /// left running on code the game calls for everyone is a cost nobody asked for.
 /// </para>
 /// </summary>
-public sealed unsafe class GameFisherWorld : IFisherWorld, IDisposable
+public sealed unsafe class GameFisherWorld : IFisherWorld, IHoleFishingWorld, IDisposable
 {
     /// <summary>GatherBuddy Reborn's <c>SeTugType</c> signature; the byte there is 36/37/38 for light/medium/heavy.</summary>
     private const string TugSignature = "48 8D 35 ?? ?? ?? ?? 4C 8B CE";
@@ -305,6 +305,35 @@ public sealed unsafe class GameFisherWorld : IFisherWorld, IDisposable
         catch (Exception ex)
         {
             _log($"Action {actionId} failed: {ex.Message}");
+            return false;
+        }
+    }
+
+    /// <summary>The game would let the item be used now: <c>GetActionStatus</c> 0, the recast and casting both checked.</summary>
+    public bool CanUseItem(uint itemId)
+    {
+        try
+        {
+            var manager = ActionManager.Instance();
+            return manager != null && manager->GetActionStatus(ActionType.Item, itemId) == 0;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Use an item from the bags, as a click on it does (extra param 65535: look in every bag).</summary>
+    public bool UseItem(uint itemId)
+    {
+        try
+        {
+            var manager = ActionManager.Instance();
+            return manager != null && manager->UseAction(ActionType.Item, itemId, 0xE0000000, 65535);
+        }
+        catch (Exception ex)
+        {
+            _log($"Using item {itemId} failed: {ex.Message}");
             return false;
         }
     }

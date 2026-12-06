@@ -29,6 +29,8 @@ public interface IFishPlaces
 public sealed class FishSpots : IFishPlaces
 {
     private readonly Dictionary<uint, List<FishingHole>> _holesByFish = new();
+    private readonly Dictionary<uint, List<uint>> _fishByHole = new();
+    private readonly List<FishingHole> _holes = [];
     private readonly Dictionary<uint, IReadOnlyList<(uint Weather, int Cumulative)>> _ratesByTerritory = new();
     private readonly Dictionary<uint, string> _weatherNames = new();
     private readonly Dictionary<uint, string> _itemNames = new();
@@ -51,9 +53,18 @@ public sealed class FishSpots : IFishPlaces
                 var hole = new FishingHole(spot.RowId, spot.PlaceName.ValueNullable?.Name.ExtractText() ?? $"spot {spot.RowId}",
                     territory, territories.GetRowOrDefault(territory)?.PlaceName.ValueNullable?.Name.ExtractText() ?? $"territory {territory}",
                     spot.X, spot.Z, spot.Radius, spot.GatheringLevel);
+                var fish = new List<uint>();
                 foreach (var item in spot.Item)
                     if (item.RowId != 0)
+                    {
                         (_holesByFish.TryGetValue(item.RowId, out var l) ? l : _holesByFish[item.RowId] = []).Add(hole);
+                        fish.Add(item.RowId);
+                    }
+                if (fish.Count > 0)
+                {
+                    _holes.Add(hole);
+                    _fishByHole[hole.Id] = fish;
+                }
 
                 if (!_ratesByTerritory.ContainsKey(territory)
                     && territories.GetRowOrDefault(territory) is { } t && rates.GetRowOrDefault(t.WeatherRate.RowId) is { } r)
@@ -90,6 +101,12 @@ public sealed class FishSpots : IFishPlaces
     public IReadOnlyList<FishingHole> HolesFor(uint fishItemId) => _holesByFish.GetValueOrDefault(fishItemId) ?? [];
 
     public GatheringUnlock? FolkloreOf(uint fishItemId) => _tomes.GetValueOrDefault(fishItemId);
+
+    /// <summary>Every hole that holds a fish.</summary>
+    public IReadOnlyList<FishingHole> Holes => _holes;
+
+    /// <summary>The fish a hole holds (<c>FishingSpot.Item</c>).</summary>
+    public IReadOnlyList<uint> FishAt(uint holeId) => _fishByHole.GetValueOrDefault(holeId) ?? [];
 
     public IReadOnlyList<(uint Weather, int Cumulative)> RatesFor(uint territoryId)
         => _ratesByTerritory.GetValueOrDefault(territoryId) ?? [];

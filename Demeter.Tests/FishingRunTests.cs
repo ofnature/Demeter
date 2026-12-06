@@ -85,7 +85,7 @@ public class FishingRunTests
     /// the bait (or mooched fish) comes after its seconds, a hook during the bite lands it, no hook and
     /// it gets away. The bag, the bait, the mooch flag and statuses are all here.
     /// </summary>
-    internal sealed class Pond : IFisherWorld, IHoleWorld
+    internal sealed class Pond : IFisherWorld, IHoleWorld, IHoleFishingWorld
     {
         public DateTime UtcNow { get; set; } = new(2026, 10, 22, 12, 0, 0, DateTimeKind.Utc);
         public bool IsOccupied => false;
@@ -138,6 +138,26 @@ public class FishingRunTests
         }
 
         public bool HasStatus(uint statusId) => Statuses.Contains(statusId);
+
+        /// <summary>The status an item puts up when used (a Squadron manual); none for the rest.</summary>
+        public Dictionary<uint, uint> ItemStatus { get; } = new();
+
+        /// <summary>Items the game takes a press of and does nothing with.</summary>
+        public HashSet<uint> IgnoredItems { get; } = [];
+        public List<uint> ItemsUsed { get; } = [];
+        public bool CanUseItem(uint itemId) => ItemCount(itemId) > 0;
+
+        public bool UseItem(uint itemId)
+        {
+            ItemsUsed.Add(itemId);
+            if (!CanUseItem(itemId) || IgnoredItems.Contains(itemId))
+                return false;
+            Bag[itemId]--;
+            if (ItemStatus.TryGetValue(itemId, out var status))
+                Statuses.Add(status);
+            return true;
+        }
+
         public Dictionary<uint, int> Stacks { get; } = new();
 
         /// <summary>Each fish's length when landed, in ilms; none when absent.</summary>

@@ -50,6 +50,18 @@ public sealed class DemeterConfig : IPluginConfiguration
     /// <summary>Where a finished voyage takes you.</summary>
     public GatherHome OceanHome { get; set; } = GatherHome.Stay;
 
+    /// <summary>The hole the Hole Fishing mode fishes dry (FishingSpot row); 0 picks the best for the Fisher's level.</summary>
+    public uint HoleFishingHole { get; set; }
+
+    /// <summary>How many Versatile Lures Hole Fishing buys up to, when it buys them (300 gil each).</summary>
+    public int LureStock { get; set; } = 20;
+
+    /// <summary>
+    /// Per character (content id): when Demeter last used a Revised or Commercial Survival Manual. They
+    /// show no status, so this is how a second one is never used over one still running.
+    /// </summary>
+    public Dictionary<ulong, DateTime> SurvivalManualUsed { get; set; } = new();
+
     /// <summary>Repair gear during a gather run once the worst piece is at or under this percent; 0 never repairs.</summary>
     public int RepairAtPercent { get; set; } = 30;
 
@@ -85,6 +97,7 @@ public enum DemeterMode
 {
     Gathering = 0,
     OceanFishing = 1,
+    HoleFishing = 2,
 }
 
 /// <summary>
