@@ -208,7 +208,9 @@ public sealed class DemeterPlugin : IDalamudPlugin
                 () => _config.Enabled && _config.Mode == DemeterMode.OceanFishing,
                 () => Condition[Dalamud.Game.ClientState.Conditions.ConditionFlag.OnFreeTrial],
                 new FishStand(holeWorld, new Traveller(_game), () => _game.TerritoryId, () => _game.PlayerPosition),
-                () => _game.TerritoryId, () => _game.PlayerPosition);
+                () => _game.TerritoryId, () => _game.PlayerPosition,
+                spot => holes.ById(spot)?.Bites ?? [],
+                Cordials());
             // The sell list is sold at the same merchant: ordinary fish to the vendor, a spectral current's
             // fish (the ones the IKDSpot sheet puts only at a SpotSub) kept back for desynthesis.
             try
@@ -319,7 +321,7 @@ public sealed class DemeterPlugin : IDalamudPlugin
             _dockLayout = new Windows.Dock.DockLayoutShare(PluginInterface, "Demeter", order: 40);
             _windowSystem.AddWindow(new Windows.Dock.EdgeDockWindow(
             [
-                new Windows.Dock.EdgeDockWindow.Tab("main", "Demeter", () => _config.MinimizedToTab, _mainWindow.DrawDocked, 360f, OpenMain),
+                new Windows.Dock.EdgeDockWindow.Tab("main", "Demeter", () => _config.MinimizedToTab, _mainWindow.DrawDocked, Windows.MainWindow.DockedWidth, OpenMain),
                 new Windows.Dock.EdgeDockWindow.Tab("lists", "Gather lists", () => _config.ListsMinimizedToTab, _listsWindow.DrawDocked, 560f, _listsWindow.Restore),
             ],
                 id => id == "lists" ? (_config.ListsTabEdge, _config.ListsTabAlong) : (_config.EdgeTabEdge, _config.EdgeTabAlong),
@@ -1033,6 +1035,34 @@ public sealed class DemeterPlugin : IDalamudPlugin
         {
             return false;
         }
+    }
+
+    /// <summary>
+    /// The cordials a spectral current may use, found by name in the Item sheet (GP restored, NQ: Hi-Cordial
+    /// 400, Cordial 300, Watered Cordial 150). One that is not found is left out, with a warning.
+    /// </summary>
+    private IReadOnlyList<Services.Fishing.Ocean.Cordial> Cordials()
+    {
+        var wanted = new Dictionary<string, int> { ["Hi-Cordial"] = 400, ["Cordial"] = 300, ["Watered Cordial"] = 150 };
+        var found = new List<Services.Fishing.Ocean.Cordial>();
+        try
+        {
+            foreach (var item in DataManager.GetExcelSheet<Lumina.Excel.Sheets.Item>())
+            {
+                var name = item.Name.ExtractText();
+                if (wanted.Remove(name, out var restores))
+                    found.Add(new Services.Fishing.Ocean.Cordial(item.RowId, name, restores));
+                if (wanted.Count == 0)
+                    break;
+            }
+        }
+        catch (Exception ex)
+        {
+            Warn($"Reading the cordials failed: {ex.Message}");
+        }
+        foreach (var missing in wanted.Keys)
+            Warn($"No item named {missing}: it is not used in a spectral current.");
+        return found;
     }
 
     /// <summary>The ordinary window — out of the edge tab, if it was minimized there.</summary>

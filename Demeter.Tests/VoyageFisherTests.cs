@@ -10,7 +10,7 @@ public class VoyageFisherTests
 {
     private const uint Ragworm = 29714, Krill = 29715, PlumpWorm = 29716, Lure = HoleFishing.VersatileLure;
     private const uint Normal = 237, Spectral = 238;
-    private const uint DayFish = 28937, KrillA = 28938, KrillB = 29723, SpectralFish = 29766;
+    private const uint DayFish = 28937, KrillA = 28938, KrillB = 29723, SpectralFish = 29766, CommonFish = 29767, Starter = 29785;
     private const int Day = 1, Night = 3;
 
     private sealed class Boat : IOceanVoyageSource
@@ -59,26 +59,33 @@ public class VoyageFisherTests
 
     /// <summary>
     /// At the normal spot a 100-point fish bites on Ragworm by day, and two 30-point fish on Krill at
-    /// any hour; in the spectral current a 200-point fish bites on Plump Worm.
+    /// any hour (and, with <paramref name="starter"/>, the Spectral fish on Plump Worm); in the spectral
+    /// current a 200-point fish bites on Plump Worm, two to a Double Hook, and a 60-point one on Ragworm.
     /// </summary>
-    private static Setup Make(bool inMode = true, bool freeTrial = false, Deck? deck = null, uint territory = 900)
+    private static Setup Make(bool inMode = true, bool freeTrial = false, Deck? deck = null, uint territory = 900,
+        bool starter = false, IReadOnlyList<BiteTimes>? spectralBites = null, IReadOnlyList<Cordial>? cordials = null,
+        Func<uint, bool>? knows = null)
     {
         var pond = new Pond();
         var catalog = new FishCatalog(
         [
-            new FishInfo { Id = DayFish, Path = [Ragworm], Ocean = ["Day"], Points = 100, Bite = "Weak" },
-            new FishInfo { Id = KrillA, Path = [Krill], Ocean = ["Day", "Sunset", "Night"], Points = 30, Bite = "Weak" },
-            new FishInfo { Id = KrillB, Path = [Krill], Points = 30, Bite = "Weak" },
-            new FishInfo { Id = SpectralFish, Path = [PlumpWorm], Ocean = ["Always"], Points = 200, Bite = "Strong" },
+            new FishInfo { Id = DayFish, Path = [Ragworm], Ocean = ["Day"], Points = 100, Bite = "Weak", MultiHook = [2, 2] },
+            new FishInfo { Id = KrillA, Path = [Krill], Ocean = ["Day", "Sunset", "Night"], Points = 30, Bite = "Weak", MultiHook = [2, 2] },
+            new FishInfo { Id = KrillB, Path = [Krill], Points = 30, Bite = "Weak", MultiHook = [2, 2] },
+            new FishInfo { Id = Starter, Name = "Spectral Discus", Path = [PlumpWorm], Points = 50, Bite = "Legendary" },
+            new FishInfo { Id = SpectralFish, Path = [PlumpWorm], Ocean = ["Always"], Points = 200, Bite = "Strong", MultiHook = [2, 2] },
+            new FishInfo { Id = CommonFish, Path = [Ragworm], Ocean = ["Day", "Sunset", "Night"], Points = 60, Bite = "Strong", MultiHook = [2, 2] },
         ]);
-        var session = new FishSession(pond, () => true, catalog, id => $"item {id}", _ => true, new FishScores(), () => 0, () => 0);
+        var session = new FishSession(pond, () => true, catalog, id => $"item {id}", knows ?? (_ => true), new FishScores(), () => 0, () => 0);
         var boat = new Boat();
         var mode = inMode;
+        IReadOnlyList<uint> normal = starter ? [DayFish, KrillA, KrillB, Starter] : [DayFish, KrillA, KrillB];
         var fisher = new VoyageFisher(boat, pond, session, catalog,
-            spot => spot == Normal ? [DayFish, KrillA, KrillB] : spot == Spectral ? [SpectralFish] : [],
+            spot => spot == Normal ? normal : spot == Spectral ? [SpectralFish, CommonFish] : [],
             id => $"item {id}", () => mode, () => freeTrial,
             deck is null ? null : new FishStand(pond, deck, () => territory, () => deck.Position), () => territory,
-            () => deck?.Position ?? Vector3.Zero);
+            () => deck?.Position ?? Vector3.Zero,
+            spot => spot == Spectral ? spectralBites ?? [] : [], cordials);
         foreach (var bait in new[] { Ragworm, Krill, PlumpWorm, Lure })
             pond.Script[bait] = new(Enumerable.Range(0, 200).Select(i => (bait == PlumpWorm ? SpectralFish : KrillA, 4.0 + i % 3)));
         return new Setup(fisher, session, pond, boat, () => mode);
@@ -348,6 +355,201 @@ public class VoyageFisherTests
         s.Boat.At(VoyageStatus.Fishing, spectral: true);
         Assert.True(Until(s, () => s.Pond.Hooked.Count >= 1));
         Assert.Contains(s.Pond.Logged, m => m.Contains("plain Hook (100 GP: Double Hook needs 400)"));
+    }
+
+    /// <summary>Plump Worm at the spectral spot: the 60-point fish bites in 3–5 s, the 200-point one in 8–10 s.</summary>
+    private static readonly BiteTimes[] PlumpBites =
+    [
+        new() { Fish = CommonFish, Bait = PlumpWorm, Count = 4, Min = 3, Max = 5 },
+        new() { Fish = SpectralFish, Bait = PlumpWorm, Count = 2, Min = 8, Max = 10 },
+    ];
+
+    private static void Bites(Setup s, uint fish, double seconds)
+        => s.Pond.Script[PlumpWorm] = new(Enumerable.Range(0, 200).Select(_ => (fish, seconds)));
+
+    [Fact]
+    public void In_a_spectral_current_a_bite_that_fits_only_an_everyday_fish_gets_a_plain_Hook()
+    {
+        var s = Make(spectralBites: PlumpBites);
+        s.Pond.Bag[PlumpWorm] = 50;
+        Bites(s, CommonFish, 4);
+        s.Boat.At(VoyageStatus.Fishing, spectral: true);
+
+        Assert.True(Until(s, () => s.Pond.Hooked.Count >= 3));
+        Assert.DoesNotContain(FishSession.TripleHook, s.Pond.Actions);
+        Assert.DoesNotContain(FishSession.DoubleHook, s.Pond.Actions);
+        Assert.Contains(s.Pond.Logged, m => m.Contains("fits item 29767: +60 points a Double Hook, under 150 — plain Hook"));
+    }
+
+    [Fact]
+    public void In_a_spectral_current_a_bite_that_fits_the_fish_worth_it_gets_Triple_Hook()
+    {
+        var s = Make(spectralBites: PlumpBites);
+        s.Pond.Bag[PlumpWorm] = 50;
+        Bites(s, SpectralFish, 9);
+        s.Boat.At(VoyageStatus.Fishing, spectral: true);
+
+        Assert.True(Until(s, () => s.Pond.Hooked.Count >= 1));
+        Assert.Contains(FishSession.TripleHook, s.Pond.Actions);
+    }
+
+    [Fact]
+    public void A_bite_no_record_fits_is_judged_by_what_it_could_be()
+    {
+        // Seconds no record fits: the 200-point fish or the 60-point one, +130 on average — plain Hook.
+        var call = VoyageFisher.SpectralCall(Spectral, Day, PlumpWorm, 20, Tug.Unknown, Catalog(), FishAt, PlumpBites, id => $"item {id}");
+        Assert.False(call.Worth);
+        Assert.Contains("could be item 29766, item 29767: +130", call.Why);
+
+        // Its tug tells them apart: only the 200-point fish tugs strong… both do here, so by the bait's road instead.
+        var noRecords = VoyageFisher.SpectralCall(Spectral, Day, PlumpWorm, 20, Tug.Medium, Catalog(), FishAt, [], id => $"item {id}");
+        Assert.True(noRecords.Worth);   // without records only the 200-point fish takes Plump Worm by its road
+    }
+
+    [Fact]
+    public void A_Spectral_fish_is_never_worth_a_multi_hook()
+    {
+        var catalog = new FishCatalog([new FishInfo { Id = Starter, Name = "Spectral Discus", Path = [Krill], Points = 100, Bite = "Legendary" }]);
+        var call = VoyageFisher.SpectralCall(Normal, Day, Krill, 5, Tug.Heavy, catalog, _ => [Starter], [], id => $"item {id}");
+        Assert.False(call.Worth);
+        Assert.True(VoyageFisher.IsSpectralFish(catalog.ById(Starter)));
+    }
+
+    private static FishCatalog Catalog() => new(
+    [
+        new FishInfo { Id = SpectralFish, Path = [PlumpWorm], Ocean = ["Always"], Points = 200, Bite = "Strong", MultiHook = [2, 2] },
+        new FishInfo { Id = CommonFish, Path = [Ragworm], Ocean = ["Day", "Sunset", "Night"], Points = 60, Bite = "Strong", MultiHook = [2, 2] },
+    ]);
+
+    private static IReadOnlyList<uint> FishAt(uint spot) => spot == Spectral ? [SpectralFish, CommonFish] : [];
+
+    [Fact]
+    public void On_the_Indigo_boat_a_fish_worth_it_is_cast_for_again_with_Identical_Cast()
+    {
+        var s = Make(spectralBites: PlumpBites);
+        s.Pond.MaxGp = s.Pond.Gp = 2000;
+        s.Pond.Bag[PlumpWorm] = 50;
+        Bites(s, SpectralFish, 9);
+        s.Boat.At(VoyageStatus.Fishing, spectral: true);
+
+        Assert.True(Until(s, () => s.Pond.Actions.Contains(FishSession.IdenticalCast) && s.Pond.Hooked.Count >= 2));
+        var identical = s.Pond.Actions.IndexOf(FishSession.IdenticalCast);
+        Assert.Contains(FishSession.TripleHook, s.Pond.Actions.Skip(identical));   // and its bite multi-hooked
+    }
+
+    [Fact]
+    public void On_the_Ruby_boat_no_Identical_Cast_is_used()
+    {
+        var s = Make(territory: 1163, spectralBites: PlumpBites);
+        s.Pond.MaxGp = s.Pond.Gp = 2000;
+        s.Pond.Bag[PlumpWorm] = 50;
+        Bites(s, SpectralFish, 9);
+        s.Boat.At(VoyageStatus.Fishing, spectral: true);
+
+        Assert.True(Until(s, () => s.Pond.Hooked.Count >= 3));
+        Assert.DoesNotContain(FishSession.IdenticalCast, s.Pond.Actions);
+    }
+
+    [Fact]
+    public void Without_GP_enough_for_Identical_Cast_and_a_Double_Hook_after_it_none_is_used()
+    {
+        var s = Make(spectralBites: PlumpBites);
+        s.Pond.Bag[PlumpWorm] = 50;   // 1,000 GP: Triple Hook leaves 300
+        Bites(s, SpectralFish, 9);
+        s.Boat.At(VoyageStatus.Fishing, spectral: true);
+
+        Assert.True(Until(s, () => s.Pond.Hooked.Count >= 3));
+        Assert.DoesNotContain(FishSession.IdenticalCast, s.Pond.Actions);
+    }
+
+    private static readonly Cordial[] Cordials = [new(6141, "Cordial", 300), new(12669, "Hi-Cordial", 400), new(16911, "Watered Cordial", 150)];
+
+    [Fact]
+    public void In_a_spectral_current_short_of_a_Triple_Hook_a_cordial_goes_in_before_the_cast()
+    {
+        var s = Make(cordials: Cordials);
+        s.Pond.Gp = 300;
+        s.Pond.Bag[PlumpWorm] = 50;
+        s.Pond.Bag[6141] = 1;
+        s.Pond.Bag[12669] = 1;
+        s.Boat.At(VoyageStatus.Fishing, spectral: true);
+
+        Assert.True(Until(s, () => s.Pond.Hooked.Count >= 1));
+        Assert.Equal(12669u, s.Pond.ItemsUsed[0]);   // 300 + 400 reaches 700; a Cordial's 300 would not
+        Assert.Contains(s.Pond.Logged, m => m.Contains("Hi-Cordial — 300 GP + 400 for the spectral current"));
+    }
+
+    [Fact]
+    public void Before_Double_Hook_is_learned_no_cordial_is_used()
+    {
+        var s = Make(cordials: Cordials, knows: action => action is not (FishSession.DoubleHook or FishSession.TripleHook));
+        s.Pond.Gp = 300;
+        s.Pond.Bag[PlumpWorm] = 50;
+        s.Pond.Bag[12669] = 1;
+        s.Boat.At(VoyageStatus.Fishing, spectral: true);
+
+        Assert.True(Until(s, () => s.Pond.Hooked.Count >= 2));
+        Assert.Empty(s.Pond.ItemsUsed);
+    }
+
+    [Fact]
+    public void Outside_a_spectral_current_no_cordial_is_used()
+    {
+        var s = Make(cordials: Cordials);
+        s.Pond.Gp = 300;
+        s.Pond.Bag[Krill] = 50;
+        s.Pond.Bag[12669] = 1;
+        s.Boat.At(VoyageStatus.Fishing);
+
+        Assert.True(Until(s, () => s.Pond.Hooked.Count >= 2));
+        Assert.Empty(s.Pond.ItemsUsed);
+    }
+
+    [Theory]
+    [InlineData(300, 700, 12669u)]   // only the Hi-Cordial reaches it
+    [InlineData(450, 700, 6141u)]    // the Cordial is enough: the Hi-Cordial kept
+    [InlineData(600, 700, 16911u)]   // a Watered Cordial is enough
+    [InlineData(100, 700, 12669u)]   // none reaches it: the biggest
+    public void The_smallest_cordial_that_reaches_a_Triple_Hook_is_chosen(int gp, int target, uint expected)
+        => Assert.Equal(expected, VoyageFisher.ChooseCordial(gp, target, Cordials)!.ItemId);
+
+    [Fact]
+    public void With_GP_enough_no_cordial_is_chosen()
+        => Assert.Null(VoyageFisher.ChooseCordial(700, 700, Cordials));
+
+    [Fact]
+    public void Until_a_current_comes_the_Spectral_fishs_bait_goes_on_and_after_it_the_best_points_bait()
+    {
+        var s = Make(starter: true);
+        s.Pond.Bag[Ragworm] = 50;
+        s.Pond.Bag[Krill] = 50;
+        s.Pond.Bag[PlumpWorm] = 50;
+        s.Boat.At(VoyageStatus.Fishing);
+        Assert.True(Until(s, () => s.Pond.Hooked.Count >= 1));
+        Assert.Equal(PlumpWorm, s.Pond.CurrentBait);   // the Spectral Discus's, over Ragworm's 100 points
+        Assert.Contains(s.Pond.Logged, m => m.Contains("on for the Spectral fish"));
+
+        s.Boat.At(VoyageStatus.Fishing, spectral: true);
+        Assert.True(Until(s, () => s.Pond.Actions.Contains(FishSession.TripleHook)));
+
+        s.Boat.At(VoyageStatus.Fishing);   // the current over: no second one comes here
+        Assert.True(Until(s, () => s.Pond.CurrentBait == Ragworm && s.Fisher.State == VoyageFisherState.Fishing));
+    }
+
+    [Fact]
+    public void The_Spectral_fishs_bait_is_fished_for_again_at_the_next_stop()
+    {
+        var s = Make(starter: true);
+        s.Pond.Bag[Ragworm] = 50;
+        s.Pond.Bag[Krill] = 50;
+        s.Pond.Bag[PlumpWorm] = 50;
+        s.Boat.At(VoyageStatus.Fishing, spectral: true);
+        Assert.True(Until(s, () => s.Pond.Hooked.Count >= 1));
+
+        s.Boat.At(VoyageStatus.SwitchingZone);
+        Assert.True(Until(s, () => !s.Session.Busy));
+        s.Boat.At(VoyageStatus.Fishing, zone: 1);
+        Assert.True(Until(s, () => s.Pond.CurrentBait == PlumpWorm && s.Fisher.State == VoyageFisherState.Fishing));
     }
 
     [Fact]

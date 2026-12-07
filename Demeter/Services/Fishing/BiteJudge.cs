@@ -84,7 +84,8 @@ public static class BiteJudge
         return new BiteCall(true, $"{seconds:F1}s{TugText(tug)} — no record fits; hooking to see", candidates);
     }
 
-    private static bool Fits(BiteTimes b, double seconds, bool chum)
+    /// <summary>The bite came within this record's range (with <see cref="Slack"/>).</summary>
+    public static bool Fits(BiteTimes b, double seconds, bool chum)
     {
         var (min, max) = chum && b.MinChum is { } cMin && b.MaxChum is { } cMax
             ? (cMin, cMax)

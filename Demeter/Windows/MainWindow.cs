@@ -36,6 +36,12 @@ public sealed class MainWindow : DemeterWindow
 {
     private readonly MainWindowDeps _d;
 
+    /// <summary>The height of the modes and the chosen mode in the edge tab's pop-out, unscaled.</summary>
+    private const float DockedHeight = 440f;
+
+    /// <summary>The pop-out's width: the window's own default.</summary>
+    public const float DockedWidth = 500f;
+
     /// <summary>Being drawn as the edge tab's pop-out rather than as the window itself.</summary>
     private bool _inDock;
 
@@ -80,8 +86,11 @@ public sealed class MainWindow : DemeterWindow
         {
             DrawTopRow();
 
-            // Modes down the left, the chosen one beside them.
-            if (ImGui.BeginChild("##modes", new Vector2(130f * Dalamud.Interface.Utility.ImGuiHelpers.GlobalScale, 0), false))
+            // Modes down the left, the chosen one beside them. The edge tab's pop-out sizes itself to
+            // its content, so a child asking for "the rest of the height" (0) would get none there.
+            var scale = Dalamud.Interface.Utility.ImGuiHelpers.GlobalScale;
+            var height = _inDock ? DockedHeight * scale : 0f;
+            if (ImGui.BeginChild("##modes", new Vector2(130f * scale, height), false))
             {
                 if (SidebarTab.Draw("Gathering", FontAwesomeIcon.Leaf, Cfg.Mode == DemeterMode.Gathering))
                     SetMode(DemeterMode.Gathering);
@@ -92,7 +101,7 @@ public sealed class MainWindow : DemeterWindow
             }
             ImGui.EndChild();
             ImGui.SameLine();
-            if (ImGui.BeginChild("##mode", Vector2.Zero, false))
+            if (ImGui.BeginChild("##mode", new Vector2(0f, height), false))
             {
                 if (Cfg.Mode == DemeterMode.OceanFishing)
                     _d.Ocean.Draw();

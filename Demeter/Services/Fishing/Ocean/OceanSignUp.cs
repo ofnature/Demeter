@@ -260,10 +260,12 @@ public sealed class OceanSignUp
             return;
         }
         var shown = _world.Menu?.ToList();
-        if (shown is null)
-            _picked = null;   // the last menu is gone (a Talk box, or nothing): whatever shows next is new
         if (_world.TalkOpen)
         {
+            // She has spoken (her refusal goes through a Talk box): whatever menu shows next is new. A menu
+            // merely closing is not enough — the next one reopens still reading the old entries a moment
+            // (live, 2026-12-06 18:00: the route menu read as her main menu again).
+            _picked = null;
             _lastPress = now;
             _world.AdvanceTalk();
             return;

@@ -47,15 +47,24 @@ public class OceanSignUpTests
         public bool TalkOpen => _stage == Stage.Greeting;
         public void AdvanceTalk() => _stage = Stage.Main;
 
-        /// <summary>As live: a menu reads empty at first, and after a pick reads the old entries a moment longer.</summary>
+        /// <summary>
+        /// As live: a menu reads empty at first, and after a pick closes a moment, then reopens still reading
+        /// the old entries a moment longer.
+        /// </summary>
         public bool Laggy { get; set; }
         private int _emptyReads = 2;
+        private int _closedReads;
         private (IReadOnlyList<string> Entries, int Reads)? _stale;
 
         public IReadOnlyList<string>? Menu
         {
             get
             {
+                if (Laggy && _closedReads > 0)
+                {
+                    _closedReads--;
+                    return null;
+                }
                 if (Laggy && _stale is { } stale && stale.Reads > 0)
                 {
                     _stale = (stale.Entries, stale.Reads - 1);
@@ -81,7 +90,10 @@ public class OceanSignUpTests
         public void PickMenu(int index)
         {
             if (Live is { } was)
+            {
+                _closedReads = 2;
                 _stale = (was, 6);
+            }
             Picks.Add(index);
             if (_stage == Stage.Main)
                 _stage = index == 3 ? Stage.None

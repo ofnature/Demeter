@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json.Serialization;
 
 namespace Demeter.Services.Fishing;
 
@@ -29,6 +30,21 @@ public sealed class FishSessionRequest
 
     /// <summary>Every hooked bite gets Triple Hook, else Double Hook, while GP and learning allow (a voyage's spectral current).</summary>
     public bool MultiHook { get; set; }
+
+    /// <summary>
+    /// With <see cref="MultiHook"/>: whether a bite (its seconds, its tug) is worth the GP, and why. Null
+    /// spends it on every bite. Demeter's own voyages only; never sent by a caller.
+    /// </summary>
+    [JsonIgnore]
+    public Func<double, Tug, (bool Worth, string Why)>? MultiHookWorth { get; set; }
+
+    /// <summary>A landed fish worth an Identical Cast and a multi-hook after it (a voyage's spectral current). Not sent by a caller.</summary>
+    [JsonIgnore]
+    public Func<uint, bool>? IdenticalFor { get; set; }
+
+    /// <summary>Asked before each cast, with the line free: true when it pressed something itself (a cordial). Not sent by a caller.</summary>
+    [JsonIgnore]
+    public Func<bool>? BeforeCast { get; set; }
 
     /// <summary>What lands goes on the character's sell list (<see cref="FishSession.ForSaleLanded"/>): Demeter's own runs, not a caller's.</summary>
     public bool ForSale { get; set; }
@@ -208,6 +224,9 @@ public sealed class FishSession
 
     public int Gp => _world.Gp;
     public int MaxGp => _world.MaxGp;
+
+    /// <summary>Whether the character has learned an action.</summary>
+    public bool Knows(uint action) => _knows(action);
 
     /// <summary>Told of every catch of a <see cref="FishSessionRequest.ForSale"/> session, as it lands: fish, amount.</summary>
     public Action<uint, int>? ForSaleLanded { get; set; }
@@ -592,13 +611,25 @@ public sealed class FishSession
             return true;
         }
 
+        if (_request.BeforeCast?.Invoke() == true)
+        {
+            _gapUntil = now + _pace.ActionGap();
+            _lastChange = now;
+            return true;
+        }
+
         // The same fish again, after a prize: not twice running (the game refuses consecutive casts).
+        // A voyage's spectral current names its own fish worth it, and only with the GP left for a
+        // Double Hook on the bite that follows — the same fish once more is no gain hooked singly.
         var largest = _scores.IsLargestScored(mission);
-        var prize = largest ? _scores.IsBiggest(mission, _lastLanded) : _scores.IsPrize(mission, _lastLanded);
-        if (_lastLanded != 0 && !_castIdentical && !_world.HasStatus(IdenticalStatus) && gp >= IdenticalCost
+        var spectral = _lastLanded != 0 && _request.IdenticalFor?.Invoke(_lastLanded) == true;
+        var prize = spectral || (largest ? _scores.IsBiggest(mission, _lastLanded) : _scores.IsPrize(mission, _lastLanded));
+        if (_lastLanded != 0 && !_castIdentical && !_world.HasStatus(IdenticalStatus)
+            && gp >= IdenticalCost + (spectral ? DoubleHookCost : 0) && (!spectral || _knows(DoubleHook))
             && Can(IdenticalCast) && (_wanted.Count == 0 || _wanted.Contains(_lastLanded)) && prize)
         {
-            var worth = largest
+            var worth = spectral ? "worth multi-hooking"
+                : largest
                 ? $"up to {_scores.SizeOf(mission, _lastLanded)!.Max:F1} ilms"
                 : $"about {_scores.Of(mission, _lastLanded)!.Average:F0} points";
             Press(now, IdenticalCast, $"Identical Cast for {Name(_lastLanded)} ({worth}; {gp} GP).");
@@ -676,10 +707,23 @@ public sealed class FishSession
             why = call.Why;
         }
 
-        // Under Identical Cast the bite is the prize again (and in a spectral current every bite is
-        // worth it): land as many as GP allows.
+        // Under Identical Cast the bite is the prize again (and in a spectral current, each bite the
+        // caller judges worth it): land as many as GP allows.
         _hookAction = FishingRun.Hook;
-        if (hook && (_castIdentical || _request.MultiHook) && !largest)
+        var multi = _castIdentical;
+        if (!multi && _request.MultiHook)
+        {
+            if (_request.MultiHookWorth is { } worth)
+            {
+                var (worthIt, worthWhy) = worth(seconds, tug);
+                multi = worthIt;
+                if (hook)
+                    why += $"; {worthWhy}";
+            }
+            else
+                multi = true;
+        }
+        if (hook && multi && !largest)
         {
             var gp = _world.Gp;
             if (_knows(TripleHook) && gp >= TripleHookCost)
