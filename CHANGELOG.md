@@ -1,6 +1,14 @@
 # Changelog
 
 <!-- LATEST-START -->
+## v0.1.24 — 2026-12-18
+
+- Ocean Fishing, in a spectral current: Double or Triple Hook goes only on a bite whose likely fish (from the bait, the tug, the time of day and recorded bite times) is worth 150 or more points more multi-hooked, and never on Spectral or Intuition fish
+- At each stop, until a spectral current comes, the bait of that stop's Spectral fish is on the line
+- A cordial is used before a cast when GP is short of a Triple Hook (once Double Hook is learned)
+- On the Indigo boat, Identical Cast follows a fish worth multi-hooking, keeping GP for the hook
+- Dryskthota's route menu could reopen still showing the old entries and stall the sign-up; only a fresh conversation now counts as a new menu
+- The edge tab's pop-out shows the mode sidebar and its panel again (they collapsed to nothing)
 ## v0.1.23 — 2026-12-06
 
 - The sign-up at Dryskthota goes through. Her menu was read before its entries had loaded, and again while it still showed the entries just picked from, and the sign-up gave up ("Dryskthota asked something unexpected"). A menu is now waited out until it loads, and after a pick until it goes or changes; a pick that does not take is pressed again
