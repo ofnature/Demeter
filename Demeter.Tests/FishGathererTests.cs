@@ -237,6 +237,8 @@ public class FishGathererTests
         public uint? ZoneOf(uint itemId) => 999;
         public string Where(uint itemId) => "a node";
         public bool Start(uint itemId, int count, int collectability, uint territoryHint = 0) { Started.Add(itemId); Busy = true; return true; }
+        public bool StartAt(IReadOnlyList<GatheringTarget> targets, int count) { StartedAt.AddRange(targets.Select(t => t.NodeId)); Busy = true; return true; }
+        public List<uint> StartedAt { get; } = [];
         public void Tick() { }
         public bool Busy { get; private set; }
         public bool Faulted => false;
@@ -269,5 +271,18 @@ public class FishGathererTests
         all.Enabled = false;
         Assert.False(fisher.Enabled);
         Assert.False(nodes.Enabled);
+    }
+
+    [Fact]
+    public void The_composite_sends_named_nodes_to_the_node_gatherer()
+    {
+        var (fisher, _, _, _) = Make();
+        var nodes = new Nodes();
+        IOwnGatherer all = new CompositeGatherer(nodes, fisher);
+
+        Assert.True(all.StartAt([new GatheringTarget(2000466, 31, 137, 17, 0, [new(404, 85, 213)])], 40));
+        Assert.Equal([31u], nodes.StartedAt);
+        Assert.Equal("mining", all.Status);
+        Assert.True(all.Busy);
     }
 }

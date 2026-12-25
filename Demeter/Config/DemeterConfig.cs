@@ -65,6 +65,12 @@ public sealed class DemeterConfig : IPluginConfiguration
     /// <summary>Ocean fishing: Ragworm, Krill and Plump Worm each made up to this before boarding (a free trial carries <see cref="LureStock"/> lures instead).</summary>
     public int OceanBaitStock { get; set; } = 50;
 
+    /// <summary>Bait a fish needs and the bags do not hold is bought from a gil vendor before going for the fish.</summary>
+    public bool BuyBait { get; set; } = true;
+
+    /// <summary>Gil never spent on that bait.</summary>
+    public int BaitGilToKeep { get; set; } = 20_000;
+
     /// <summary>
     /// Per character (content id): when Demeter last used a Revised or Commercial Survival Manual. They
     /// show no status, so this is how a second one is never used over one still running.

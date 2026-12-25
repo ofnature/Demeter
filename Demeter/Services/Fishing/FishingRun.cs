@@ -134,6 +134,9 @@ public sealed class FishingRun
     public FishingRunState State { get; private set; } = FishingRunState.Idle;
     public string Status { get; private set; } = string.Empty;
     public string FailReason { get; private set; } = string.Empty;
+
+    /// <summary>The bait the run stopped for the want of; 0 when it stopped for anything else, or has not.</summary>
+    public uint OutOfBait { get; private set; }
     public bool Busy => State is FishingRunState.Approaching or FishingRunState.Fishing or FishingRunState.Finishing;
 
     /// <summary>How many more of the target the bag holds than when the run began — at the collectability asked for.</summary>
@@ -160,6 +163,7 @@ public sealed class FishingRun
         _mooching = 0;
         _lineInSeen = false;
         FailReason = string.Empty;
+        OutOfBait = 0;
         _stopAfterCast = false;
         _amiss = false;
         if (target.IsSpearfish || target.IsOcean)
@@ -188,11 +192,21 @@ public sealed class FishingRun
         // a whole cast, the rod put away and taken out, for nothing.
         _approach.KeepFishing = true;
         _inheritedCast = false;
-        _approach.Begin(hole, recorded, memory);
+        _approach.Begin(hole, recorded, memory, FirstBaitOn);
         State = _approach.State == HoleApproachState.Faulted ? FishingRunState.Faulted : FishingRunState.Approaching;
         FailReason = _approach.FailReason;
         Status = _approach.Status;
         _phaseStart = _world.UtcNow;
+    }
+
+    /// <summary>The bait to cast with first is on, or none is held; when another is on, it is asked for.</summary>
+    private bool FirstBaitOn()
+    {
+        var bait = Immediate(_target!).Fish.Path![0];
+        if (_world.CurrentBait == bait || _world.ItemCount(bait) <= 0)
+            return true;
+        _world.ChangeBait(bait);
+        return false;
     }
 
     public void Cancel()
@@ -461,13 +475,22 @@ public sealed class FishingRun
         }
 
         var start = path[0];
-        if (_world.CurrentBait != start)
+        if (_world.ItemCount(start) <= 0)
         {
-            if (_world.ItemCount(start) <= 0)
+            // The rod away first: nobody can go shopping, or anywhere, with it out.
+            if (_world.State != FishState.None)
             {
-                Fault($"no {Name(start)} in the bags for {Name(immediate.Id)} — buy some, then start again");
+                _lastAction = now;
+                Status = $"Out of {Name(start)}: putting the rod away.";
+                _world.UseAction(Quit);
                 return;
             }
+            OutOfBait = start;
+            Fault($"no {Name(start)} in the bags for {Name(immediate.Id)} — buy some, then start again");
+            return;
+        }
+        if (_world.CurrentBait != start)
+        {
             if (_baitAsked != start || now - _baitAskedAt > BaitWait)
             {
                 _baitAsked = start;

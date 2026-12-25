@@ -48,6 +48,16 @@ public class ItemGatewayTests
         public bool DryRun { get; set; }
         public bool ProbeOnly { get; set; }
         public void Stop() => Calls.Add("Stop");
+
+        public bool StartAt(IReadOnlyList<GatheringTarget> targets, int count)
+        {
+            Calls.Add($"StartAt {targets[0].ItemId}x{count} class {targets[0].ClassJobId} zone {targets[0].TerritoryId} nodes "
+                      + string.Join(",", targets.Select(t => t.NodeId)) + " spots " + string.Join(";", targets.SelectMany(t => t.Spawns).Select(s => $"{s.X:F0},{s.Z:F0}")));
+            _left = TicksToFinish;
+            Busy = true;
+            Faulted = false;
+            return true;
+        }
     }
 
     private static (ItemGateway Gateway, Own Own, List<string> Log) Make(bool enabled = true, bool listsRunning = false)
@@ -68,6 +78,30 @@ public class ItemGatewayTests
         for (var i = 0; i < 10 && gateway.IsRunning; i++) gateway.Tick();
         Assert.False(gateway.IsRunning);
         Assert.Equal(3, own.Calls.Count(c => c == "Tick"));
+    }
+
+    [Fact]
+    public void StartAt_gathers_from_the_callers_nodes_walking_the_callers_spots()
+    {
+        var (gateway, own, _) = Make();
+        // Waking Wood, a Botanist leve: its nodes stand only while the leve is under way.
+        var json = """{"itemId":2000265,"count":99,"classJobId":17,"territoryId":148,"nodeIds":[30152,30153,30152],"spots":[{"x":14,"y":27,"z":-230},{"x":40,"y":20,"z":-200}]}""";
+        Assert.True(gateway.StartAt(json));
+        Assert.Contains("StartAt 2000265x99 class 17 zone 148 nodes 30152,30153 spots 14,-230;40,-200", own.Calls);
+        Assert.True(gateway.IsRunning);
+        for (var i = 0; i < 10 && gateway.IsRunning; i++) gateway.Tick();
+        Assert.False(gateway.IsRunning);
+    }
+
+    [Fact]
+    public void StartAt_without_nodes_or_spots_is_refused()
+    {
+        var (gateway, own, log) = Make();
+        Assert.False(gateway.StartAt("""{"itemId":2000265,"count":5,"classJobId":17,"territoryId":148,"nodeIds":[],"spots":[{"x":1,"y":2,"z":3}]}"""));
+        Assert.False(gateway.StartAt("""{"itemId":2000265,"count":5,"classJobId":17,"territoryId":148,"nodeIds":[1],"spots":[]}"""));
+        Assert.False(gateway.StartAt("not json"));
+        Assert.DoesNotContain(own.Calls, c => c.StartsWith("StartAt"));
+        Assert.Equal(3, log.Count);
     }
 
     [Fact]

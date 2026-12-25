@@ -17,6 +17,8 @@ public class HoleApproachTests
         public bool IsOccupied { get; set; }
         public bool IsMounted { get; set; }
         public uint CurrentClassJob { get; set; } = HoleApproach.Fisher;
+        public int Switches { get; private set; }
+        public int SwitchesDropped { get; set; }
         public bool HasFisherGearset { get; set; } = true;
         public Vector3 Position { get; set; }
         public float Facing { get; private set; }
@@ -30,7 +32,7 @@ public class HoleApproachTests
         public bool EquipGearsetFor(uint classJobId, out string reason)
         {
             reason = HasFisherGearset ? string.Empty : "no gearset for Fisher";
-            if (HasFisherGearset) CurrentClassJob = classJobId;
+            if (HasFisherGearset && ++Switches > SwitchesDropped) CurrentClassJob = classJobId;
             return HasFisherGearset;
         }
 
@@ -214,6 +216,19 @@ public class HoleApproachTests
 
         Assert.Equal(HoleApproachState.Ready, Run(approach, world));
         Assert.Equal(HoleApproach.Fisher, world.CurrentClassJob);
+    }
+
+    [Fact]
+    public void A_change_to_Fisher_the_game_dropped_is_asked_for_again()
+    {
+        var (approach, world, _, _) = Make();
+        world.CurrentClassJob = 16;
+        world.SwitchesDropped = 1;
+        world.Wet.Add(10);
+        approach.Begin(Hole, [At(10)], new HoleMemory());
+
+        Assert.Equal(HoleApproachState.Ready, Run(approach, world));
+        Assert.Equal(2, world.Switches);
     }
 
     [Fact]

@@ -353,6 +353,9 @@ public sealed unsafe class GameGatherWorld : IGatherWorld
         // Shards, crystals and clusters have a container of their own: without it a shard list
         // gathered past its target forever, its own count never moving off the starting number.
         InventoryType.Crystals,
+        // Leve items are key items (Odysseus's gathering leves): counted where they are kept. No
+        // ordinary item id is ever a key item's, so nothing else's count moves.
+        InventoryType.KeyItems,
     ];
 
     /// <summary>
@@ -504,6 +507,37 @@ public sealed unsafe class GameGatherWorld : IGatherWorld
         }
     }
 
+    public int? GatheringChance(uint itemId)
+    {
+        try
+        {
+            var window = GatheringList();
+            if (window == null)
+                return null;
+            var slot = SlotOf(window, itemId);
+            var index = FirstChanceValue + slot / 4;
+            if (slot < 0 || index >= window->AtkValuesCount)
+                return null;
+            var value = window->AtkValues[index];
+            return value.Type is AtkValueType.UInt or AtkValueType.Int ? ChanceOf(value.UInt, slot) : null;
+        }
+        catch (Exception ex)
+        {
+            _log($"Reading the gathering chance of item {itemId} failed: {ex.Message}");
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// A slot's chance out of its packed value: four slots to a value, a byte each, the first slot in
+    /// the highest byte, 255 for an empty one. Read off logged nodes: 0x3EFFFFFF is 62% in slot 1.
+    /// </summary>
+    internal static int? ChanceOf(uint packed, int slot)
+    {
+        var chance = (int)(packed >> (8 * (3 - slot % 4)) & 0xFF);
+        return chance <= 100 ? chance : null;
+    }
+
     public IReadOnlyList<uint> NodeItems
     {
         get
@@ -571,6 +605,9 @@ public sealed unsafe class GameGatherWorld : IGatherWorld
 
     /// <summary>The first row's item id, and the stride between rows.</summary>
     private const int FirstItemValue = 6;
+
+    /// <summary>The first of the two values holding the slots' gathering chances, packed: see <see cref="ChanceOf"/>.</summary>
+    private const int FirstChanceValue = 1;
     private const int ValuesPerSlot = 11;
 
     /// <summary>A node offers eight slots, whether or not each has something in it.</summary>

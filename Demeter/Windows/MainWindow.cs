@@ -261,6 +261,25 @@ public sealed class MainWindow : DemeterWindow
         if (ImGui.IsItemHovered())
             ImGui.SetTooltip("Self-repair during a list run once the worst piece is at or under this. 0 never repairs.");
 
+        var buyBait = Cfg.BuyBait;
+        if (ImGui.Checkbox("Buy bait", ref buyBait))
+        {
+            Cfg.BuyBait = buyBait;
+            _d.SaveConfig();
+        }
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("When a fish on the lists, or one another plugin asks for, needs bait you do not have,\nbuy some from a merchant first.");
+        if (buyBait)
+        {
+            ImGui.SameLine();
+            var keep = Cfg.BaitGilToKeep;
+            ImGui.SetNextItemWidth(110f);
+            if (ImGui.InputInt("Gil to keep", ref keep, 1000, 10_000))
+                Cfg.BaitGilToKeep = Math.Max(0, keep);
+            if (ImGui.IsItemDeactivatedAfterEdit())
+                _d.SaveConfig();
+        }
+
         var dusk = Cfg.Theme == ThemeMode.Dusk;
         if (ImGui.Checkbox("Dusk theme", ref dusk))
         {

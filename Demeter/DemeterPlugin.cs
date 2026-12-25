@@ -233,11 +233,22 @@ public sealed class DemeterPlugin : IDalamudPlugin
                 () => Condition[Dalamud.Game.ClientState.Conditions.ConditionFlag.OnFreeTrial]);
             _desynther = new FishDesynther(new GameDesynth(_game, GameGui, DataManager, message => Say(message)), spots.ItemName,
                 _spectralFish.Contains);
+            var baitShelf = new GameBaitShelf(DataManager,
+                fish.All.Where(f => !f.IsOcean && f.Path is { Count: > 0 }).Select(f => f.Path![0]), _game.IsQuestComplete,
+                message => Warn(message));
             // Phase 4: fish go wherever gathered items go — the lists, Hephaestus's and Odysseus's gates.
             var fisher = new FishGatherer(fish, spots, holes, _fishing, MemoryFor, _game.LevelOfJob, abilities.Knows)
             {
                 Enabled = _config.Enabled,
                 Unlocked = Unlocked,
+                // Bait the bags are short of, bought before the fish is gone for.
+                Shopper = new BaitShopper(shop,
+                    new BaitBuyer(shop, new Traveller(_game), ShopName, spots.ItemName, baitShelf.PriceOf),
+                    baitShelf, TroubleToReach, _fisherWorld.ItemCount, spots.ItemName)
+                {
+                    Allowed = () => _config.BuyBait,
+                    KeepGil = () => _config.BaitGilToKeep,
+                },
             };
             _gatherer = new CompositeGatherer(nodes, fisher);
 
@@ -896,6 +907,19 @@ public sealed class DemeterPlugin : IDalamudPlugin
 
     private string ShopName(uint shopId)
         => DataManager.GetExcelSheet<Lumina.Excel.Sheets.GilShop>().GetRowOrDefault(shopId)?.Name.ExtractText() ?? string.Empty;
+
+    /// <summary>
+    /// Bait merchants in order: a city before open country (where a festival's sellers stand in the
+    /// sheets all year), then this zone, then a zone with an aetheryte of its own, then across the
+    /// aethernet. Null when there is no way there.
+    /// </summary>
+    private int? TroubleToReach(BaitVendor vendor)
+    {
+        var city = DataManager.GetExcelSheet<Lumina.Excel.Sheets.TerritoryType>().GetRowOrDefault(vendor.TerritoryId)?.TerritoryIntendedUse.RowId == GameBaitShelf.City;
+        int? trip = vendor.TerritoryId == _game.TerritoryId ? 0
+            : _game.RouteTo(vendor.TerritoryId, vendor.Position) is { } route ? route.AethernetName is null ? 1 : 2 : null;
+        return trip + (city ? 0 : 10);
+    }
 
     /// <summary>"Sell the catch", or a voyage just ended: the sell list sold at the Limsa docks merchant.</summary>
     private void SellCatch()

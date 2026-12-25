@@ -62,7 +62,13 @@ public sealed class HoleApproach
     public const uint Fisher = 18;
 
     private static readonly TimeSpan JobWait = TimeSpan.FromSeconds(15);
+
+    /// <summary>A gearset change asked for while the game is busy (a repair just ended) is dropped, so it is asked for again.</summary>
+    private static readonly TimeSpan JobRetry = TimeSpan.FromSeconds(3);
     private static readonly TimeSpan FaceSettle = TimeSpan.FromMilliseconds(400);
+
+    /// <summary>How long to ask for a bait to go on before casting with whatever is.</summary>
+    private static readonly TimeSpan BaitWait = TimeSpan.FromSeconds(6);
 
     /// <summary>A cast that took shows the line in the water within a couple of seconds.</summary>
     private static readonly TimeSpan CastWait = TimeSpan.FromSeconds(5);
@@ -106,8 +112,15 @@ public sealed class HoleApproach
     /// <summary>Stand points the fish sensed something amiss at, this run: not gone back to.</summary>
     private readonly List<StandPoint> _amiss = [];
 
-    public void Begin(FishingHole hole, IReadOnlyList<StandPoint> recorded, HoleMemory memory)
+    private Func<bool>? _baitOn;
+
+    /// <param name="baitOn">
+    /// Asked before each test cast: whether the bait to fish with is on, putting it on when it is not. With
+    /// no bait on the game refuses the cast, which would be held against the stand point.
+    /// </param>
+    public void Begin(FishingHole hole, IReadOnlyList<StandPoint> recorded, HoleMemory memory, Func<bool>? baitOn = null)
     {
+        _baitOn = baitOn;
         _hole = hole;
         _memory = memory;
         _stands = memory.Order(recorded);
@@ -218,8 +231,8 @@ public sealed class HoleApproach
             Fault("could not switch to Fisher");
             return;
         }
-        if (_lastTry != default)
-            return; // asked once; the rest is the game catching up
+        if (_lastTry != default && now - _lastTry < JobRetry)
+            return;
         _lastTry = now;
         Status = "Switching to Fisher";
         if (!_world.EquipGearsetFor(Fisher, out var reason))
@@ -257,6 +270,14 @@ public sealed class HoleApproach
     {
         if (_world.IsMounted || _world.IsOccupied || now - _phaseStart < FaceSettle)
             return;
+        if (_baitOn is not null && now - _phaseStart < BaitWait)
+        {
+            if (now - _lastTry < Retry)
+                return;
+            _lastTry = now;
+            if (!_baitOn())
+                return;
+        }
         var status = _world.CastStatus;
         if (status != 0)
             _world.Log($"{_hole!.Name}: Cast reports status {status} from stand point {_index + 1} — trying it anyway.");

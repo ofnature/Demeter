@@ -72,6 +72,13 @@ public interface IOwnGatherer
     /// <summary>Go and get <paramref name="count"/> of it at <paramref name="collectability"/> or better.</summary>
     bool Start(uint itemId, int count, int collectability, uint territoryHint = 0);
 
+    /// <summary>
+    /// Gather from nodes the caller names, walking spots the caller names: a gathering leve's own
+    /// nodes, which no atlas places and which only stand while the leve is under way. The nodes'
+    /// targets all share the item, zone and class. False when it would not begin.
+    /// </summary>
+    bool StartAt(IReadOnlyList<GatheringTarget> targets, int count) => false;
+
     /// <summary>Drive it. Whatever started it is responsible for ticking it.</summary>
     void Tick();
 
@@ -291,6 +298,19 @@ public sealed class OwnGatherer : IOwnGatherer
              $"{usable.Count} node(s), {usable.Sum(t => t.Spawns.Count)} stop(s).");
         (_item, _count, _collectability, _hint, _zone) = (itemId, count, collectability, territoryHint, first.TerritoryId);
         _runner.Begin(usable, count, collectability);
+        return true;
+    }
+
+    public bool StartAt(IReadOnlyList<GatheringTarget> targets, int count)
+    {
+        if (!Enabled || targets.Count == 0 || count <= 0)
+            return false;
+        var first = targets[0];
+        _log($"Gathering {count} × {first.ItemId} at {targets.Count} named node(s) in {Zones.Describe(first.TerritoryId)}, " +
+             $"walking {first.Spawns.Count} spot(s) between them.");
+        // No zone to fall back from: the caller's nodes are the only ones there are.
+        (_item, _count, _collectability, _hint, _zone) = (first.ItemId, count, 0, first.TerritoryId, 0);
+        _runner.Begin(targets, count, 0, raiseChance: true);
         return true;
     }
 

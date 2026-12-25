@@ -42,7 +42,7 @@ namespace Demeter.Services.Ipc;
 public sealed class DemeterIpc : IDisposable
 {
     /// <summary>Bumped when a gate is added or a shape changes (extend-only).</summary>
-    public const int ApiVersion = 4;
+    public const int ApiVersion = 5;
 
     public const string IsBusyGate = "Demeter.IsBusy";
     public const string RequestStopAfterRunGate = "Demeter.RequestStopAfterRun";
@@ -61,6 +61,9 @@ public sealed class DemeterIpc : IDisposable
     public const string ItemDescribeGate = "Demeter.Item.DescribeJson";
     public const string ItemStartGate = "Demeter.Item.Start";
     public const string ItemStopGate = "Demeter.Item.Stop";
+
+    /// <summary>API 5: an item from nodes the caller names, walking spots the caller names (JSON in, bool out).</summary>
+    public const string ItemStartAtGate = "Demeter.Item.StartAt";
     public const string ItemStatusGate = "Demeter.Item.GetStatusJson";
 
     public const string FishCanFishHereGate = "Demeter.Fish.CanFishHere";
@@ -84,6 +87,7 @@ public sealed class DemeterIpc : IDisposable
     private readonly ICallGateProvider<uint, string> _itemDescribe;
     private readonly ICallGateProvider<uint, int, int, uint, bool> _itemStart;
     private readonly ICallGateProvider<object?> _itemStop;
+    private readonly ICallGateProvider<string, bool> _itemStartAt;
     private readonly ICallGateProvider<string> _itemStatus;
     private readonly ICallGateProvider<string, string> _fishCanFishHere;
     private readonly ICallGateProvider<string, bool> _fishStart;
@@ -145,6 +149,9 @@ public sealed class DemeterIpc : IDisposable
         _itemStart.RegisterFunc((itemId, count, collectability, hint)
             => Guard(() => items.Start(itemId, count, collectability, hint), false));
 
+        _itemStartAt = pluginInterface.GetIpcProvider<string, bool>(ItemStartAtGate);
+        _itemStartAt.RegisterFunc(json => Guard(() => items.StartAt(json), false));
+
         _itemStop = pluginInterface.GetIpcProvider<object?>(ItemStopGate);
         _itemStop.RegisterAction(() => Guard<object?>(() => { items.Stop(); return null; }, null));
 
@@ -185,6 +192,7 @@ public sealed class DemeterIpc : IDisposable
         _itemDescribe.UnregisterFunc();
         _itemStart.UnregisterFunc();
         _itemStop.UnregisterAction();
+        _itemStartAt.UnregisterFunc();
         _itemStatus.UnregisterFunc();
         _fishCanFishHere.UnregisterFunc();
         _fishStart.UnregisterFunc();

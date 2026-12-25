@@ -18,6 +18,9 @@ public class GatherRunnerTests
         public uint CurrentClassJob { get; set; } = 16;
         public HashSet<uint> HasGearsetFor { get; } = [16, 17];
         public int Switches { get; private set; }
+
+        /// <summary>So many changes of class the game takes and never carries out, as it does while busy.</summary>
+        public int SwitchesDropped { get; set; }
         public bool IsMounted { get; set; }
         public int Dismounts { get; private set; }
 
@@ -51,7 +54,7 @@ public class GatherRunnerTests
                 return false;
             }
             Switches++;
-            CurrentClassJob = classJobId;
+            if (Switches > SwitchesDropped) CurrentClassJob = classJobId;
             reason = string.Empty;
             return true;
         }
@@ -160,6 +163,9 @@ public class GatherRunnerTests
         public IReadOnlyList<uint> NodeItems => ItemListOpen && Offers is { } o ? o.ToList() : [];
         public List<uint> Pressed { get; } = [];
 
+        /// <summary>Presses the game lets drop without a word.</summary>
+        public int LostPresses { get; set; }
+
         public bool SelectSlotFor(uint itemId)
         {
             if (!ItemListOpen) return false;
@@ -168,6 +174,7 @@ public class GatherRunnerTests
             if (!_fired.Add(itemId)) return false;
             SlotPicks++;
             Pressed.Add(itemId);
+            if (LostPresses > 0) { LostPresses--; return true; }
             if (PlainNode)
             {
                 if (Offers is null || itemId == 44850) Held += 1 + _yieldBonus + _nextBonus;
@@ -241,6 +248,12 @@ public class GatherRunnerTests
                 _actionLeft = 1;
                 return true;
             }
+            if (actionId is 218 or 220 or 294 or 235 or 237 or 295) // Field Mastery, Sharp Vision
+            {
+                Gp -= actionId is 218 or 235 ? 50 : actionId is 220 or 237 ? 100 : 250;
+                _actionLeft = 1;
+                return true;
+            }
             var state = Collectable!.Value;
             if (actionId is 240 or 815) // Collect
             {
@@ -292,6 +305,8 @@ public class GatherRunnerTests
 
         /// <summary>Actions this character has not learned, with the reason the catalogue would give.</summary>
         public Dictionary<uint, string> Unlearned { get; } = new();
+        public int? Chance { get; set; }
+        int? IGatherWorld.GatheringChance(uint itemId) => Chance;
         string? IGatherWorld.WhyCannotUse(uint actionId) => Unlearned.GetValueOrDefault(actionId);
 
         public void Advance(double seconds)
@@ -519,6 +534,66 @@ public class GatherRunnerTests
         Assert.Equal(4 * (expected is 224 or 241 ? 3 : 2), world.Held);
         Assert.Contains(world.Log, l => l.Contains("GP"));
     }
+
+    [Theory]
+    [InlineData(17u, 62, 400, 294u)]    // 15 more is still short of 80: Field Mastery III
+    [InlineData(17u, 66, 400, 220u)]    // the cheapest that reaches 80
+    [InlineData(16u, 76, 400, 235u)]    // a Miner's is Sharp Vision
+    [InlineData(17u, 62, 200, 220u)]    // not the GP for III: the best there is
+    [InlineData(17u, 80, 400, 0u)]      // good enough already
+    [InlineData(17u, 0, 400, 0u)]       // nothing raises 0%
+    [InlineData(17u, 62, 40, 0u)]       // no GP
+    public void A_leve_node_with_a_poor_chance_is_given_the_buff_that_makes_it_good(uint job, int chance, int gp, uint expected)
+    {
+        var target = Target(new Vector3(10, 0, 10)) with { ClassJobId = job };
+        var (runner, world) = Ready(target);
+        world.CurrentClassJob = job;
+        world.PlainNode = true;
+        world.Gp = gp;
+        world.Chance = chance;
+        runner.Begin([target], 99, 0, raiseChance: true);
+        Run(runner, world);
+
+        Assert.Equal(expected == 0 ? [] : [expected], world.Actions);      // once a node
+        Assert.Equal(4, world.Held);                                       // and it is gathered either way
+    }
+
+    [Theory]
+    [InlineData(1, false)]
+    [InlineData(2, true)]       // dead both times: on to the next
+    public void A_row_press_that_is_lost_is_made_once_more_before_the_node_is_left(int lost, bool left)
+    {
+        var target = Target(new Vector3(10, 0, 10));
+        var (runner, world) = Ready(target);
+        world.PlainNode = true;
+        world.LostPresses = lost;
+        runner.Begin(target, count: 4, minimumCollectability: 0);
+        Run(runner, world);
+        Assert.Equal(left, world.Log.Any(m => m.Contains("did not respond; trying the next")));
+        Assert.Equal(1, world.Log.Count(m => m.Contains("pressing it again")));
+        if (!left) Assert.Equal(4, world.Held);
+    }
+
+    [Fact]
+    public void An_ordinary_node_keeps_its_GP_however_poor_the_chance()
+    {
+        var target = Target(new Vector3(10, 0, 10));
+        var (runner, world) = Ready(target);
+        world.PlainNode = true;
+        world.Gp = 900;
+        world.Chance = 62;
+        runner.Begin(target, count: 4, minimumCollectability: 0);
+        Run(runner, world);
+        Assert.Empty(world.Actions);
+    }
+
+    [Theory]
+    [InlineData(0x3EFFFFFFu, 0, 62)]    // Bleeding Them Dry
+    [InlineData(0xFF3FFFFFu, 5, 63)]    // Nature Calls
+    [InlineData(0xFF646464u, 3, 100)]   // an ordinary node
+    [InlineData(0xFF646464u, 0, null)]  // its empty slot
+    public void A_slots_chance_is_its_byte_of_the_windows_packed_value(uint packed, int slot, int? chance)
+        => Assert.Equal(chance, GameGatherWorld.ChanceOf(packed, slot));
 
     [Fact]
     public void The_yield_buff_is_for_timed_nodes_and_only_what_is_learned_and_affordable()
@@ -951,6 +1026,51 @@ public class GatherRunnerTests
     }
 
     [Fact]
+    public void A_flight_that_lands_short_of_a_node_is_walked_the_rest_of_the_way()
+    {
+        // Nature Is a Monster, 2026-12-21: the air ended 5y off a node under a rock, the ground 2y.
+        var node = new Vector3(10, 0, 10);
+        var target = Target(node);
+        var (runner, world, fake) = Short(target, new Vector3(10, 0, 14.9f));
+        fake.CanFlyHere = true;
+        world.OpensAt = node;
+        world.OpensWithin = 3f;
+        runner.Begin(target, count: 1, minimumCollectability: 0);
+        for (var i = 0; i < 40 && runner.State is not (GatherRunState.Working or GatherRunState.Faulted); i++)
+        {
+            runner.Tick(); world.Advance(1.5); fake.Advance(1.5);
+            if (fake.LastMoveFly == false) world.PlayerPosition = new Vector3(10, 0, 11.8f);
+            fake.PlayerPosition = world.PlayerPosition;
+        }
+
+        Assert.Equal(GatherRunState.Working, runner.State);
+        Assert.Equal(1, world.Interacts);
+        Assert.Contains(world.Log, l => l.Contains("walking the rest"));
+        Assert.DoesNotContain(world.Log, l => l.Contains("goes no closer"));
+    }
+
+    [Fact]
+    public void A_node_with_no_way_to_it_on_foot_is_still_tried_from_where_the_flight_landed()
+    {
+        var node = new Vector3(10, 0, 10);
+        var target = Target(node);
+        var (runner, world, fake) = Short(target, new Vector3(10, 0, 14.5f));
+        fake.CanFlyHere = true;
+        runner.Begin(target, count: 1, minimumCollectability: 0);
+        for (var i = 0; i < 60 && runner.State is not (GatherRunState.Working or GatherRunState.Faulted); i++)
+        {
+            runner.Tick(); world.Advance(1.5); fake.Advance(1.5);
+            fake.PlayerPosition = world.PlayerPosition;
+            // From the walk on, Ariadne refuses every move: the leg fails.
+            if (world.Log.Any(l => l.Contains("walking the rest"))) fake.RefuseMoves = true;
+        }
+
+        Assert.Equal(GatherRunState.Working, runner.State);
+        Assert.Equal(1, world.Interacts);
+        Assert.Contains(world.Log, l => l.Contains("goes no closer"));
+    }
+
+    [Fact]
     public void A_node_that_will_not_open_from_as_near_as_Ariadne_goes_is_set_aside()
     {
         var node = new Vector3(10, 0, 10);
@@ -1327,6 +1447,21 @@ public class GatherRunnerTests
         Assert.Equal(GatherRunState.Done, runner.State);
         Assert.Equal([44850u, 44850, 14, 14, 14], world.Pressed);    // the cluster, not the shard
         Assert.Contains(world.Log, l => l.Contains("finishing it on item 14"));
+    }
+
+    [Fact]
+    public void A_class_change_the_game_dropped_is_asked_for_again()
+    {
+        var target = Target(new Vector3(10, 0, 10));
+        var (runner, world) = Ready(target);
+        world.CurrentClassJob = 34;
+        world.SwitchesDropped = 1;
+
+        runner.Begin(target, count: 1, minimumCollectability: 600);
+        Run(runner, world);
+
+        Assert.Equal(GatherRunState.Done, runner.State);
+        Assert.Equal(2, world.Switches);   // not once a tick
     }
 
     [Fact]

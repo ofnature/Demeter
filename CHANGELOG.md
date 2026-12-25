@@ -1,6 +1,14 @@
 # Changelog
 
 <!-- LATEST-START -->
+## v0.1.25 — 2026-12-25
+
+- Bait a fish needs and you do not have is bought first, from the gil merchant easiest to reach: for the gather lists, and for Hephaestus's and Odysseus's requests. When it runs out while fishing, Demeter puts the rod away, buys more and goes back. "Buy bait" in Settings (on by default); "Gil to keep" beside it (20,000) is never spent
+- A fish whose bait you do not have and cannot buy is skipped with the reason, instead of stopping at the water's edge
+- Bait is not looked for at a merchant whose shop opens only after a quest you have not done
+- A change of class that the game dropped is asked for again. Right after a repair it was asked for once, never happened, and the item was given up
+- The right bait goes on before the first cast at a hole. With none on, the game refused the cast and the spot was blamed for it
+
 ## v0.1.24 — 2026-12-18
 
 - Ocean Fishing, in a spectral current: Double or Triple Hook goes only on a bite whose likely fish (from the bait, the tug, the time of day and recorded bite times) is worth 150 or more points more multi-hooked, and never on Spectral or Intuition fish

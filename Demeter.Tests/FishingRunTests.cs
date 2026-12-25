@@ -130,9 +130,12 @@ public class FishingRunTests
         public bool CanMooch2 => false;
         public int ItemCount(uint itemId) => Bag.GetValueOrDefault(itemId);
 
+        /// <summary>The game takes no change of bait just now.</summary>
+        public bool BaitStuck { get; set; }
+
         public bool ChangeBait(uint baitId)
         {
-            if (ItemCount(baitId) <= 0) return false;
+            if (ItemCount(baitId) <= 0 || BaitStuck) return false;
             CurrentBait = baitId;
             return true;
         }
@@ -543,7 +546,7 @@ public class FishingRunTests
     {
         var target = Fish(Target, "Legendary", Bait);
         var (run, pond) = Make([target]);
-        pond.Script[Bait] = new([(Target, 17), (Target, 16), (Target, 18)]);
+        pond.Script[Bait] = new([(Target, 9), (Target, 17), (Target, 16), (Target, 18)]);   // the first is the test cast's, reeled in: Collect was off
         pond.Values.Enqueue(310);   // below 400: let go
         pond.Values.Enqueue(452);
         pond.Values.Enqueue(400);
@@ -562,7 +565,7 @@ public class FishingRunTests
         var target = Fish(Target, "Legendary", Bait);
         var (run, pond) = Make([target]);
         pond.Statuses.Add(FishingRun.CollectStatus);   // left on from a delivery
-        pond.Script[Bait] = new([(Target, 17)]);
+        pond.Script[Bait] = new([(Target, 9), (Target, 17)]);   // the first is the test cast's, reeled in: Collect was on
 
         run.Begin(target, 1, Hole, [new StandPoint { X = 1 }], new HoleMemory());
         Assert.Equal(FishingRunState.Done, Run(run, pond));
@@ -599,8 +602,9 @@ public class FishingRunTests
     }
 
     [Fact]
-    public void The_test_cast_with_the_wrong_bait_on_is_reeled_in_and_the_bait_changed()
+    public void The_bait_goes_on_before_the_test_cast()
     {
+        // With none on, the game refuses the cast, and the stand point was blamed for it.
         var target = Fish(Target, "Legendary", Bait);
         var (run, pond) = Make([target]);
         pond.CurrentBait = 0;
@@ -608,6 +612,29 @@ public class FishingRunTests
         pond.Tugs[Target] = Tug.Heavy;
 
         run.Begin(target, 1, Hole, [new StandPoint { X = 1 }], new HoleMemory());
+        Assert.Equal(FishingRunState.Done, Run(run, pond));
+        Assert.Equal(1, pond.TestCasts);
+        Assert.DoesNotContain(FishingRun.Cast, pond.Actions);   // the test cast was fished
+        Assert.Equal(1, pond.Bag[Target]);
+    }
+
+    [Fact]
+    public void A_test_cast_that_went_in_with_the_wrong_bait_is_reeled_in_and_the_bait_changed()
+    {
+        var target = Fish(Target, "Legendary", Bait);
+        var (run, pond) = Make([target]);
+        pond.CurrentBait = 0;
+        pond.BaitStuck = true;
+        pond.Script[Bait] = new([(Target, 17)]);
+        pond.Tugs[Target] = Tug.Heavy;
+
+        run.Begin(target, 1, Hole, [new StandPoint { X = 1 }], new HoleMemory());
+        for (var i = 0; i < 200 && pond.TestCasts == 0; i++)
+        {
+            run.Tick();
+            pond.Advance(0.5);
+        }
+        pond.BaitStuck = false;
         Assert.Equal(FishingRunState.Done, Run(run, pond));
         Assert.True(pond.Actions.IndexOf(FishingRun.Quit) < pond.Actions.IndexOf(FishingRun.Cast));
         Assert.Equal(Bait, pond.CurrentBait);
@@ -620,10 +647,10 @@ public class FishingRunTests
     {
         var target = Fish(Target, "Legendary", Bait);
         var (run, pond) = Make([target]);
-        pond.Script[Bait] = new([(Target, 17), (Target, 16)]);
+        pond.Script[Bait] = new([(Target, 17), (Target, 16), (Target, 15)]);
         pond.Tugs[Target] = Tug.Heavy;
 
-        run.Begin(target, 2, Hole, [new StandPoint { X = 1 }], new HoleMemory());
+        run.Begin(target, 3, Hole, [new StandPoint { X = 1 }], new HoleMemory());
         for (var i = 0; i < 200 && !(run.State == FishingRunState.Fishing && pond.State == FishState.LineInWater
                                       && pond.Actions.Contains(FishingRun.Cast)); i++)
         {
@@ -635,7 +662,7 @@ public class FishingRunTests
         run.StopAfterCast();   // asking again changes nothing
 
         Assert.Equal(FishingRunState.Done, Run(run, pond));
-        Assert.Equal(1, pond.Bag[Target]);                    // the bite on the line was landed
+        Assert.Equal(2, pond.Bag[Target]);                    // the test cast's, and the bite on the line was landed
         Assert.Single(pond.Actions, a => a == FishingRun.Cast);   // and no second cast
         Assert.Equal(FishState.None, pond.State);             // reeled in
         Assert.Single(pond.Logged, m => m.Contains("Stopping after this cast"));

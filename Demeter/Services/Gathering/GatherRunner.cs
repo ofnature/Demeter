@@ -126,6 +126,9 @@ public interface IGatherWorld
     /// Answered from <see cref="GatheringAbilities"/>; a world without one knows every action.
     /// </summary>
     string? WhyCannotUse(uint actionId) => null;
+
+    /// <summary>The open node's percent chance of getting the item on one gather; null when it cannot be read.</summary>
+    int? GatheringChance(uint itemId) => null;
 }
 
 /// <summary>Where a run has got to.</summary>
@@ -164,6 +167,12 @@ public sealed class GatherRunner
     private const float SpotRadius = 12f;
 
     private static readonly TimeSpan JobWait = TimeSpan.FromSeconds(15);
+
+    /// <summary>
+    /// The game drops a gearset change without a word while it is busy: asked for as the repair window
+    /// closed, it never came (Grakur, 2026-12-24). So it is asked for again.
+    /// </summary>
+    private static readonly TimeSpan JobRetry = TimeSpan.FromSeconds(3);
     private static readonly TimeSpan DismountRetry = TimeSpan.FromSeconds(2);
 
     /// <summary>
@@ -197,6 +206,18 @@ public sealed class GatherRunner
     private const uint YieldUpStatus = 219, YieldUpIIStatus = 1286;
     private readonly HashSet<uint> _timedNodes = new();
     private bool _yieldAsked;
+
+    /// <summary>
+    /// Field Mastery and Sharp Vision: a better chance for the rest of the node. For a leve's nodes,
+    /// which are only so many — Bleeding Them Dry's eight ran out at 62% before its 32 items were in
+    /// the bag — and only when the node's own chance is under <see cref="GoodChance"/>.
+    /// </summary>
+    private static readonly (uint Botanist, uint Miner, int Bonus, int Cost, string Tier)[] ChanceBuffs =
+        [(218, 235, 5, 50, ""), (220, 237, 15, 100, " II"), (294, 295, 50, 250, " III")];
+    private const uint ChanceUpStatus = 218;
+    private const int GoodChance = 80;
+    private bool _raiseChance;
+    private bool _chanceAsked;
 
     /// <summary>
     /// The Twelve's Bounty and The Giving Land: more shards, crystals or clusters from the next
@@ -284,6 +305,8 @@ public sealed class GatherRunner
     private readonly Dictionary<uint, DateTime> _leftUntil = new();
     private bool _plainPressed;
     private bool _plainPressTook;
+    /// <summary>The row was pressed a second time after a press the game let drop.</summary>
+    private bool _plainRepressed;
 
     /// <summary>Leave this much GP so the next node is not started empty.</summary>
     public int GpReserve { get; set; }
@@ -335,6 +358,9 @@ public sealed class GatherRunner
 
     /// <summary>Nodes tried from where Ariadne gave out that would not open: left alone for the rest of the run.</summary>
     private readonly HashSet<uint> _setAside = [];
+
+    /// <summary>The node whose last few yalms are being walked, its flight having landed short of it.</summary>
+    private uint _afootNode;
 
     /// <summary>The opening under way is from short of reach, because the mesh goes no closer.</summary>
     private bool _fromShort;
@@ -493,14 +519,17 @@ public sealed class GatherRunner
     /// came for.
     /// </para>
     /// </summary>
-    public void Begin(IReadOnlyList<GatheringTarget> targets, int count, int minimumCollectability)
+    /// <param name="raiseChance">Spend GP on the gathering chance where a node's is poor: the nodes are only so many.</param>
+    public void Begin(IReadOnlyList<GatheringTarget> targets, int count, int minimumCollectability, bool raiseChance = false)
     {
+        _raiseChance = raiseChance;
         var target = targets[0];
         _stops.Clear();
         _nodeIds.Clear();
         _setAside.Clear();
         _leftUntil.Clear();
         _closeInNode = 0;
+        _afootNode = 0;
         _timedNodes.Clear();
         foreach (var t in targets)
         {
@@ -679,8 +708,7 @@ public sealed class GatherRunner
             return;
         }
 
-        // Asked once; the rest of the wait is for the game to catch up.
-        if (_lastAction != default)
+        if (_lastAction != default && _world.UtcNow - _lastAction < JobRetry)
             return;
 
         _lastAction = _world.UtcNow;
@@ -791,8 +819,19 @@ public sealed class GatherRunner
             // rock or above a lip. Asking again only gets the same answer, and that went on for the
             // whole three-minute walk budget. Try from here once and let the game judge the reach;
             // a node that will not open from here is set aside and the next one gone for.
-            if (_travel.Status == TravelStatus.Done && _travelTo == live.Position)
+            var walkedOut = _afootNode == live.NodeId && _travelTo == live.Position && _travel.Status == TravelStatus.Failed;
+            if (walkedOut || _travel.Status == TravelStatus.Done && _travelTo == live.Position)
             {
+                // A flight ends where the air does, which can be short of where the ground goes: a
+                // leve node under a rock (2026-12-21) was landed 5y off and set aside, with the mesh
+                // running to within 2y of it on foot — and the leve needed all eight of its nodes.
+                if (_afootNode != live.NodeId)
+                {
+                    _afootNode = live.NodeId;
+                    _world.Log($"Node {live.NodeId}: landed {live.Distance:F1}y from it — walking the rest.");
+                    _travel.Begin(target.TerritoryId, live.Position, fly: false, land: true);
+                    return;
+                }
                 _world.Log($"Node {live.NodeId}: Ariadne stopped {live.Distance:F1}y from it and goes no closer — trying it from here.");
                 BeginOpening(fromShort: true);
                 return;
@@ -800,11 +839,12 @@ public sealed class GatherRunner
 
             if (_travel.Status != TravelStatus.Running || _travelTo != live.Position)
             {
+                _afootNode = 0;
                 _travelTo = live.Position;
                 Walk(live.Position, target.TerritoryId);
             }
 
-            if (_travel.Tick() == TravelStatus.Failed)
+            if (_travel.Tick() == TravelStatus.Failed && _afootNode != live.NodeId)
                 NextSpot($"node {live.NodeId} could not be reached ({_travel.FailReason})", unreachable: _travel.FailReason);
             else if (_world.UtcNow - _phaseStart > MoveWait)
                 NextSpot($"node {live.NodeId} took too long to reach");
@@ -1009,7 +1049,9 @@ public sealed class GatherRunner
                 _slotChosenAt = default;
                 _plainPressed = false;
                 _plainPressTook = false;
+                _plainRepressed = false;
                 _yieldAsked = false;
+                _chanceAsked = false;
                 _luckPressed = false;
                 _world.ForgetSlotAttempts();
                 _fallback = null;
@@ -1106,6 +1148,17 @@ public sealed class GatherRunner
             {
                 if (_world.UtcNow - _lastAction < PlainPressGrace)
                     return;
+                // A press within half a second of the node opening can be lost: the two that were
+                // (Grakur, 2026-12-21) came sooner than all 48 that took. So once more, then leave.
+                if (!_plainRepressed)
+                {
+                    _plainRepressed = true;
+                    _lastAction = _world.UtcNow;
+                    _world.Log($"Node {_currentNode}: the row for item {_fallback ?? _itemId} did not respond — pressing it again.");
+                    _world.ForgetSlotAttempts();
+                    _world.SelectSlotFor(_fallback ?? _itemId);
+                    return;
+                }
                 Leave();
                 NextSpot($"the row for item {_itemId} did not respond");
                 return;
@@ -1130,6 +1183,22 @@ public sealed class GatherRunner
                         _world.Log($"Timed node {_currentNode}: {name} ({cost} of {gp} GP).");
                     else
                         _world.Log($"{name} was refused — gathering without it.");
+                    return;
+                }
+            }
+            if (_raiseChance && !_plainPressed && !_chanceAsked && _fallback is null)
+            {
+                if (_world.ExecutingAction)
+                    return; // the node's opening still plays, and a press into it is lost
+                _chanceAsked = true;
+                if (_world.GatheringChance(_itemId) is { } chance && ChanceBuff(chance) is var (raise, raiseName, raiseCost))
+                {
+                    _lastAction = _world.UtcNow;
+                    var gp = _world.Gp;
+                    if (_world.UseAction(raise))
+                        _world.Log($"Node {_currentNode}: {chance}% to gather — {raiseName} ({raiseCost} of {gp} GP).");
+                    else
+                        _world.Log($"{raiseName} was refused — gathering at {chance}%.");
                     return;
                 }
             }
@@ -1219,6 +1288,29 @@ public sealed class GatherRunner
         return null;
     }
 
+    /// <summary>
+    /// The chance buff for a node at this chance, or null: good enough already, impossible (0% stays
+    /// 0%), one on, none learned, or not the GP. The cheapest that makes it good; else the strongest.
+    /// </summary>
+    private (uint Action, string Name, int Cost)? ChanceBuff(int chance)
+    {
+        if (chance is <= 0 or >= GoodChance || _world.HasStatus(ChanceUpStatus))
+            return null;
+        var botanist = _target!.ClassJobId == GatheringAbilities.Botanist;
+        var spare = _world.Gp - GpReserve;
+        (uint, string, int)? best = null;
+        foreach (var buff in ChanceBuffs)
+        {
+            var action = botanist ? buff.Botanist : buff.Miner;
+            if (spare < buff.Cost || _world.WhyCannotUse(action) is not null)
+                continue;
+            best = (action, (botanist ? "Field Mastery" : "Sharp Vision") + buff.Tier, buff.Cost);
+            if (chance + buff.Bonus >= GoodChance)
+                break;
+        }
+        return best;
+    }
+
     /// <summary>The yield buff to press on this node, or null: one already on, none learned, or not the GP.</summary>
     private (uint Action, string Name, int Cost)? YieldBuff()
     {
@@ -1291,6 +1383,7 @@ public sealed class GatherRunner
         }
 
         _travel.Cancel();
+        _afootNode = 0;
         var was = _stops[_spawn % _stops.Count];
         var index = _spawn % _stops.Count + 1;
         _spawn++;
@@ -1376,6 +1469,7 @@ public sealed class GatherRunner
     private void BeginOpening(bool fromShort)
     {
         _travel.Cancel();
+        _afootNode = 0;
         _fromShort = fromShort;
         _windowSeen = false;
         _opens = 0;
@@ -1383,7 +1477,9 @@ public sealed class GatherRunner
         _slotChosenAt = default;
         _plainPressed = false;
         _plainPressTook = false;
+        _plainRepressed = false;
         _yieldAsked = false;
+        _chanceAsked = false;
         _luckPressed = false;
         _revisit = false;
         _spentAt = default;

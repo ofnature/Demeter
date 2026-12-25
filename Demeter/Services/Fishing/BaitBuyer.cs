@@ -74,6 +74,7 @@ public sealed class BaitBuyer
     private BaitVendor _vendor = LimsaDocks;
     private uint _item;
     private int _want;
+    private int _keep;
     private DateTime _phaseStart;
     private DateTime _lastPress;
     private (int Held, DateTime At)? _lot;
@@ -93,9 +94,14 @@ public sealed class BaitBuyer
     public string Status { get; private set; } = string.Empty;
     public bool Busy => State is BaitBuyerState.Travelling or BaitBuyerState.Talking or BaitBuyerState.Buying or BaitBuyerState.Closing;
 
-    /// <summary>Buy until the bag holds <paramref name="want"/> of the item, or as many as the gil pays for.</summary>
-    public void Begin(uint itemId, int want, BaitVendor? vendor = null)
+    /// <summary>It stopped because the player took over (or a plugin went missing): not the vendor's fault.</summary>
+    public bool Interrupted { get; private set; }
+
+    /// <summary>Buy until the bag holds <paramref name="want"/> of the item, or as many as the gil over <paramref name="keepGil"/> pays for.</summary>
+    public void Begin(uint itemId, int want, BaitVendor? vendor = null, int keepGil = 0)
     {
+        _keep = keepGil;
+        Interrupted = false;
         var price = _priceOf(itemId);
         _vendor = vendor ?? LimsaDocks;
         _item = itemId;
@@ -107,14 +113,14 @@ public sealed class BaitBuyer
             Finish($"{held} {Name(itemId)} already held");
             return;
         }
-        var affordable = price == 0 ? need : Math.Min(need, _world.Gil / (int)price);
+        var affordable = price == 0 ? need : Math.Min(need, (_world.Gil - _keep) / (int)price);
         if (affordable <= 0)
         {
-            Fault($"{Name(itemId)} costs {price} gil, and {_world.Gil} gil is held");
+            Fault($"{Name(itemId)} costs {price} gil, and {_world.Gil} gil is held{(_keep > 0 ? $", {_keep} of it to keep" : string.Empty)}");
             return;
         }
         _want = held + affordable;
-        _world.Log($"Buying {affordable} {Name(itemId)} from {_vendor.Name}" + (affordable < need ? $" — all the gil pays for, of {need} wanted." : "."));
+        _world.Log($"Buying {affordable} {Name(itemId)} from {_vendor.Name}" + (affordable < need ? $" — all the gil {(_keep > 0 ? $"over the {_keep} to keep " : string.Empty)}pays for, of {need} wanted." : "."));
         Status = $"Going to {_vendor.Name}";
         _travel.Begin(_vendor.TerritoryId, _vendor.Position, fly: false, land: true, stopDistance: TalkReach);
         Enter(BaitBuyerState.Travelling);
@@ -142,6 +148,7 @@ public sealed class BaitBuyer
                         Enter(BaitBuyerState.Talking);
                         break;
                     case TravelStatus.Failed:
+                        Interrupted = _travel.Failure == TravelFailure.Interrupted;
                         Fault($"could not get to {_vendor.Name} — {_travel.FailReason}");
                         break;
                 }
@@ -232,7 +239,7 @@ public sealed class BaitBuyer
         var entry = shop.First(e => e.ItemId == _item);
         var quantity = Math.Min(MaxLot, _want - held);
         if (entry.Price > 0)
-            quantity = Math.Min(quantity, _world.Gil / (int)entry.Price);
+            quantity = Math.Min(quantity, (_world.Gil - _keep) / (int)entry.Price);
         if (quantity <= 0)
         {
             Close(fault: held > 0 ? null : $"no gil left for {Name(_item)}");

@@ -59,6 +59,25 @@ public sealed class FishGatherer : IOwnGatherer
     /// <summary>Whether a folklore tome is read. Unset, every one is.</summary>
     public Func<GatheringUnlock, bool>? Unlocked { get; init; }
 
+    /// <summary>Buys the bait the bags are short of. Unset, a fish is gone for with what they hold.</summary>
+    public BaitShopper? Shopper { get; init; }
+
+    /// <summary>Trips for more of a bait that ran out before a fish is given up on.</summary>
+    private const int MaxRestocks = 5;
+
+    private (FishInfo Fish, int Count, int Collectability, uint Hint) _ask;
+    private bool _shopping;
+    private bool _stopAsked;
+    private int _restocks;
+
+    /// <summary>Why it gave up outside a fishing run: the bait, or the hole gone while buying it.</summary>
+    private string _failure = string.Empty;
+
+    /// <summary>What goes on the hook for a fish: its own road's bait, and those of the fish caught first for Intuition.</summary>
+    private IEnumerable<uint> Baits(FishInfo fish)
+        => (fish.Predators ?? []).Select(p => _fish.ById((uint)p[0])).Append(fish)
+            .Where(f => f?.Path is { Count: > 0 }).Select(f => f!.Path![0]).Distinct();
+
     /// <summary>The tome the fish waits on and this character has not read, or null.</summary>
     private GatheringUnlock? Unread(uint itemId)
         => _places.FolkloreOf(itemId) is { } tome && !(Unlocked?.Invoke(tome) ?? true) ? tome : null;
@@ -129,6 +148,10 @@ public sealed class FishGatherer : IOwnGatherer
         }
         if ((fish.IsTimed || fish.NeedsWeather) && Windows(itemId).All(h => h.Window is null))
             return $"{name}'s window does not open within two months at any hole";
+        if (Shopper is { } shopper)
+            foreach (var bait in Baits(fish))
+                if (shopper.WhyNot(bait) is { } noBait)
+                    return $"{name} is caught with {_places.ItemName(bait)}: {noBait}";
         return null;
     }
 
@@ -217,28 +240,90 @@ public sealed class FishGatherer : IOwnGatherer
 
     public bool Start(uint itemId, int count, int collectability, uint territoryHint = 0)
     {
-        if (!Enabled || _run.Busy || _fish.ById(itemId) is not { } fish)
+        if (!Enabled || Busy || _fish.ById(itemId) is not { } fish)
             return false;
-        if (WhyNotFish(itemId, territoryHint) is not null || ChooseHole(itemId, territoryHint) is not { } hole)
+        if (WhyNotFish(itemId, territoryHint) is not null || ChooseHole(itemId, territoryHint) is null)
             return false;
-        _run.Begin(fish, count, hole, _holes.StandsAt(hole.Id), _memory(hole.Id), collectability);
+        _ask = (fish, count, collectability, territoryHint);
+        _restocks = 0;
+        _failure = string.Empty;
+        _stopAsked = false;
+        if (Shopper?.ShortOf(Baits(fish), count) is { Count: > 0 } baits)
+        {
+            Shopper.Begin(baits, count);
+            _shopping = true;
+            return true;
+        }
+        return Fish();
+    }
+
+    /// <summary>Off to the hole, chosen now: a window may have shut while the bait was bought.</summary>
+    private bool Fish()
+    {
+        if (ChooseHole(_ask.Fish.Id, _ask.Hint) is not { } hole)
+        {
+            _failure = $"{_places.ItemName(_ask.Fish.Id)} has no hole to be caught at now";
+            return false;
+        }
+        _run.Begin(_ask.Fish, _ask.Count, hole, _holes.StandsAt(hole.Id), _memory(hole.Id), _ask.Collectability);
         return _run.State != FishingRunState.Faulted;
     }
 
-    public void Tick() => _run.Tick();
+    public void Tick()
+    {
+        if (_shopping)
+        {
+            Shopper!.Tick();
+            if (Shopper.Busy)
+                return;
+            _shopping = false;
+            if (_stopAsked)
+                Stop();
+            else if (Shopper.Status.Length > 0)
+                _failure = Shopper.Status;
+            else
+                Fish();
+            return;
+        }
+        if (!_run.Busy)
+            return;
+        _run.Tick();
+        if (_run.State == FishingRunState.Faulted && _run.OutOfBait is var bait and not 0
+            && _restocks < MaxRestocks && Shopper is { } shopper && shopper.WhyNot(bait) is null)
+        {
+            _restocks++;
+            _ask.Count -= Math.Max(0, _run.Gathered);
+            shopper.Begin([bait], _ask.Count);
+            _shopping = true;
+        }
+    }
 
-    public bool Busy => _run.Busy;
-    public bool Faulted => _run.State == FishingRunState.Faulted;
-    public bool AtNode => _run.State == FishingRunState.Fishing;
-    public string Status => Faulted ? _run.FailReason : _run.Status;
+    public bool Busy => _shopping || _run.Busy;
+    public bool Faulted => !_shopping && (_failure.Length > 0 || _run.State == FishingRunState.Faulted);
+    public bool AtNode => !_shopping && _run.State == FishingRunState.Fishing;
+    public string Status => _shopping ? Shopper!.Status : _failure.Length > 0 ? _failure : Faulted ? _run.FailReason : _run.Status;
 
     /// <summary>The bench modes are the node gatherer's; a fisher has none.</summary>
     public bool DryRun { get => false; set { } }
     public bool ProbeOnly { get => false; set { } }
 
-    public void Stop() => _run.Cancel();
+    public void Stop()
+    {
+        if (_shopping)
+            Shopper!.Cancel();
+        _shopping = false;
+        _failure = string.Empty;
+        _run.Cancel();
+    }
 
-    public void RequestStopAfterRun() => _run.StopAfterCast();
+    /// <summary>A purchase in hand is finished first, the shop closed.</summary>
+    public void RequestStopAfterRun()
+    {
+        if (_shopping)
+            _stopAsked = true;
+        else
+            _run.StopAfterCast();
+    }
 
     private static string Span(TimeSpan t) => t.TotalHours >= 1 ? $"{(int)t.TotalHours}:{t.Minutes:00}:{t.Seconds:00}" : $"{t.Minutes}:{t.Seconds:00}";
 }
@@ -288,6 +373,15 @@ public sealed class CompositeGatherer : IOwnGatherer
         if (!g.Start(itemId, count, collectability, territoryHint))
             return false;
         _active = g;
+        return true;
+    }
+
+    /// <summary>Named nodes are mining and botany nodes: the node gatherer takes them.</summary>
+    public bool StartAt(IReadOnlyList<GatheringTarget> targets, int count)
+    {
+        if (!_nodes.StartAt(targets, count))
+            return false;
+        _active = _nodes;
         return true;
     }
 
