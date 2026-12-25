@@ -303,6 +303,15 @@ public sealed class GatherRunner
     private bool _windowSeen;
     private uint _closeInNode;
     private readonly Dictionary<uint, DateTime> _leftUntil = new();
+
+    /// <summary>
+    /// Approaches to a node that failed in a row, by node. The roommate's log of 2026-12-25: node
+    /// 32149 (Koppranickel Sand, The Peaks) was the live one, every stop flew back to it, and each
+    /// landing failed — fourteen minutes, then "worked all 12 stops twice". At
+    /// <see cref="FailsBeforeLeaving"/> the node is left for <see cref="LeaveRefusingNode"/>.
+    /// </summary>
+    private readonly Dictionary<uint, int> _approachFails = new();
+    private const int FailsBeforeLeaving = 2;
     private bool _plainPressed;
     private bool _plainPressTook;
     /// <summary>The row was pressed a second time after a press the game let drop.</summary>
@@ -528,6 +537,7 @@ public sealed class GatherRunner
         _nodeIds.Clear();
         _setAside.Clear();
         _leftUntil.Clear();
+        _approachFails.Clear();
         _closeInNode = 0;
         _afootNode = 0;
         _timedNodes.Clear();
@@ -808,7 +818,7 @@ public sealed class GatherRunner
                         Walk(live.Position, target.TerritoryId);
                     }
                     if (_travel.Tick() == TravelStatus.Failed)
-                        NextSpot($"node {live.NodeId} could not be landed at ({_travel.FailReason})");
+                        NextSpot($"node {live.NodeId} could not be landed at ({_travel.FailReason}){ApproachFailed(live.NodeId)}");
                     return;
                 }
                 BeginOpening(fromShort: false);
@@ -845,7 +855,7 @@ public sealed class GatherRunner
             }
 
             if (_travel.Tick() == TravelStatus.Failed && _afootNode != live.NodeId)
-                NextSpot($"node {live.NodeId} could not be reached ({_travel.FailReason})", unreachable: _travel.FailReason);
+                NextSpot($"node {live.NodeId} could not be reached ({_travel.FailReason}){ApproachFailed(live.NodeId)}", unreachable: _travel.FailReason);
             else if (_world.UtcNow - _phaseStart > MoveWait)
                 NextSpot($"node {live.NodeId} took too long to reach");
             return;
@@ -1466,8 +1476,23 @@ public sealed class GatherRunner
                  (_fromShort ? "from as near as Ariadne goes — set aside for this run" : $"even close up — left for {LeaveRefusingNode.TotalMinutes:F0} minutes"));
     }
 
+    /// <summary>
+    /// One more failed approach to a node; at <see cref="FailsBeforeLeaving"/> in a row it is left
+    /// for a while, so the stops after it go to other nodes. What to add to the log line.
+    /// </summary>
+    private string ApproachFailed(uint node)
+    {
+        var fails = _approachFails[node] = _approachFails.GetValueOrDefault(node) + 1;
+        if (fails < FailsBeforeLeaving)
+            return string.Empty;
+        _approachFails.Remove(node);
+        _leftUntil[node] = _world.UtcNow + LeaveRefusingNode;
+        return $" — {fails} times running: left for {LeaveRefusingNode.TotalMinutes:F0} minutes";
+    }
+
     private void BeginOpening(bool fromShort)
     {
+        _approachFails.Remove(_currentNode);
         _travel.Cancel();
         _afootNode = 0;
         _fromShort = fromShort;

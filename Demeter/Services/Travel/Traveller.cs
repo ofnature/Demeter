@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
 using System.Threading.Tasks;
@@ -168,6 +169,16 @@ public sealed class Traveller : ITravel
         .Select(i => new Vector3(MathF.Cos(i * MathF.PI / 4), 0, MathF.Sin(i * MathF.PI / 4)))
         .ToArray();
 
+    /// <summary>
+    /// Descents rerouted before the landing is left to dismount presses alone. One was not enough:
+    /// the roommate's log of 2026-12-25 (node 32149, The Peaks) stepped off the node's rock, came down
+    /// over the floor beside it, stalled again two yalms up, and failed there twelve times running.
+    /// </summary>
+    private const int MaxDescentReroutes = 3;
+
+    /// <summary>A floor this near one already tried is that one again.</summary>
+    private const float SameFloor = 1f;
+
     private readonly ITravelWorld _world;
 
     private Phase _phase;
@@ -219,7 +230,8 @@ public sealed class Traveller : ITravel
     private DateTime _lastMountTry;
     private DateTime _lastDismountTry;
     private DateTime _dismountedAt;
-    private bool _descentRerouted;
+    private int _descentReroutes;
+    private readonly List<Vector3> _floorsTried = [];
     private Task<Vector3?>? _floorQuery;
     private Task<Vector3?[]>? _besideQuery;
     private bool _landThenMove;
@@ -249,7 +261,8 @@ public sealed class Traveller : ITravel
         _teleportAsks = 0;
         _listWarmed = false;
         _settledSince = default;
-        _descentRerouted = false;
+        _descentReroutes = 0;
+        _floorsTried.Clear();
         _floorQuery = null;
         _besideQuery = null;
         _detourTo = null;
@@ -771,10 +784,12 @@ public sealed class Traveller : ITravel
     /// no floor beneath it (hovering against a ledge) is aborted and rerouted to come down on a
     /// floor the mesh knows, beside the point. One parked on the point itself — the mount sat on
     /// the node's own rock — steps off to a floor a couple of yalms round it and comes down there.
+    /// A rerouted descent that will not land either tries another floor, up to
+    /// <see cref="MaxDescentReroutes"/>, never one already tried.
     /// </summary>
     private void TickLand(DateTime now)
     {
-        if (_world.IsMounted && _world.IsInFlight && !_descentRerouted && _world.CanFlyHere
+        if (_world.IsMounted && _world.IsInFlight && _descentReroutes < MaxDescentReroutes && _world.CanFlyHere
             && now - _phaseStart > BlockedDescentAfter)
         {
             _floorQuery ??= _world.NearestReachablePoint(_to, 8f);
@@ -782,9 +797,10 @@ public sealed class Traveller : ITravel
                 return;
             var floor = _floorQuery.Status == TaskStatus.RanToCompletion && _floorQuery.Result is { } f ? f : _to;
 
-            if (Vector3.Distance(floor with { Y = _world.PlayerPosition.Y }, _world.PlayerPosition) >= FloorBesideAt)
+            if (Vector3.Distance(floor with { Y = _world.PlayerPosition.Y }, _world.PlayerPosition) >= FloorBesideAt && !Tried(floor))
             {
-                _descentRerouted = true;
+                _descentReroutes++;
+                _floorsTried.Add(floor);
                 _world.Log($"The descent is not landing (at {Fmt(_world.PlayerPosition)}) — flying over {Fmt(floor)} to come down on its floor.");
                 _detourTo = floor;
                 _detourStop = InteractReach - ArrivalSlack;
@@ -801,18 +817,25 @@ public sealed class Traveller : ITravel
             _besideQuery ??= Task.WhenAll(Around.Select(d => _world.NearestReachablePoint(_to + d * SideStep, 2f)));
             if (!_besideQuery.IsCompleted)
                 return;
-            _descentRerouted = true;
             var here = _world.PlayerPosition;
+            if (!Tried(floor))
+                _floorsTried.Add(floor);   // the floor right below, sat on: not to be flown back to
             var beside = _besideQuery.Status != TaskStatus.RanToCompletion ? null : _besideQuery.Result.FirstOrDefault(p =>
-                p is { } q && Vector3.Distance(q with { Y = here.Y }, here) >= FloorBesideAt && Vector3.Distance(q, _to) <= InteractReach - 0.5f);
+                p is { } q && Vector3.Distance(q with { Y = here.Y }, here) >= FloorBesideAt && Vector3.Distance(q, _to) <= InteractReach - 0.5f
+                && !Tried(q));
             if (beside is { } side)
             {
-                _world.Log($"The descent is not landing (at {Fmt(here)}), sat on the point — stepping off to {Fmt(side)} to come down beside it.");
+                _descentReroutes++;
+                _floorsTried.Add(side);
+                _world.Log(_descentReroutes == 1
+                    ? $"The descent is not landing (at {Fmt(here)}), sat on the point — stepping off to {Fmt(side)} to come down beside it."
+                    : $"The descent is not landing here either (at {Fmt(here)}) — trying the floor at {Fmt(side)} instead.");
                 _detourTo = side;
                 _detourStop = PointStop;
                 Enter(Phase.Move);
                 return;
             }
+            _descentReroutes = MaxDescentReroutes;
             _world.Log($"The descent is not landing (at {Fmt(here)}), and the only floor is right below — still asking to get off.");
         }
 
@@ -843,6 +866,8 @@ public sealed class Traveller : ITravel
         if (now - _phaseStart > ReadyWait)
             Fail($"could not get off the mount (at {Fmt(_world.PlayerPosition)}, {(_world.IsInFlight ? "in flight" : "on the ground")})", TravelFailure.Point);
     }
+
+    private bool Tried(Vector3 floor) => _floorsTried.Any(t => Vector3.Distance(t, floor) < SameFloor);
 
     private void Enter(Phase phase)
     {

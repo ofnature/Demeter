@@ -754,6 +754,32 @@ public class GatherRunnerTests
     }
 
     [Fact]
+    public void A_node_that_cannot_be_landed_at_twice_running_is_left_for_a_while()
+    {
+        // Node 32149, The Peaks (the roommate's log, 2026-12-25): the one node up, every stop flew back
+        // to it, every landing failed — fourteen minutes of it, then "worked all 12 stops twice".
+        var node = new Vector3(10, 0, 10);
+        var target = Target(node, new Vector3(300, 0, 300));
+        var world = new World();
+        var fake = new FakeTravelWorld { TerritoryId = 1187, IsMounted = true, IsInFlight = true, CanFlyHere = true, HoldsMount = true, ArriveOnMove = true };
+        var runner = new GatherRunner(world, new Traveller(fake));
+        world.PlayerPosition = fake.PlayerPosition = node + new Vector3(0, 0.5f, 0);
+        world.Spawned.Add(target.NodeId);
+        world.Up.Add(target.NodeId);
+        world.NodeAt[target.NodeId] = node;
+        world.IsMounted = true;
+        world.IsInFlight = true;
+        runner.Begin(target, count: 1, minimumCollectability: 0);
+
+        // Four minutes, the game never letting the character down there.
+        for (var i = 0; i < 480; i++) { runner.Tick(); world.IsMounted = true; world.Advance(0.5); fake.Advance(0.5); }
+
+        Assert.Contains(world.Log, m => m.Contains($"node {target.NodeId} could not be landed at") && m.Contains("2 times running: left for 2 minutes"));
+        var fails = world.Log.Count(m => m.Contains($"node {target.NodeId} could not be landed at"));
+        Assert.InRange(fails, 2, 4);   // not one a stop, round and round
+    }
+
+    [Fact]
     public void A_node_is_not_asked_while_the_character_is_still_jumping_off_the_mount()
     {
         // "Unable to execute command while jumping": the node asked for straight after the

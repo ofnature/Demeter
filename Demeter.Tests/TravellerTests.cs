@@ -450,6 +450,62 @@ public class TravellerTests
     }
 
     [Fact]
+    public void A_descent_stepped_off_the_point_that_stalls_again_tries_another_floor_beside_it()
+    {
+        // Node 32149, The Peaks (the roommate's log, 2026-12-25): stepped off the node's rock to a floor
+        // three yalms over, came down over it and stalled two yalms up — and failed there, every time.
+        var world = new FakeTravelWorld
+        {
+            CanFlyHere = true, HoldsMount = true, IsMounted = true, IsInFlight = true,
+            PlayerPosition = Node + new Vector3(60, 20, 0),
+            NearestReachableFn = (near, _) => near,
+        };
+        var travel = new Traveller(world);
+        travel.Begin(1187, Node, fly: true, land: true);
+        TickUntilMoves(travel, world, 1);
+        world.FinishMove("goal reached", Node + new Vector3(0.3f, 0.3f, 0));   // sat on the point
+
+        TickUntilMoves(travel, world, 2, max: 20);
+        var side = world.LastMoveTarget!.Value;
+        world.FinishMove("goal reached", side + new Vector3(0, 2, 0));         // stalls two yalms over the floor
+
+        TickUntilMoves(travel, world, 3, max: 20);
+        Assert.Equal(3, world.MoveCount);
+        var other = world.LastMoveTarget!.Value;
+        Assert.True(Vector3.Distance(other, side) >= 1f);                       // not the floor that stalled
+        Assert.True(Vector3.Distance(other with { Y = 0 }, Node with { Y = 0 }) >= 2f);   // nor back onto the rock
+        Assert.Contains(world.Logged, m => m.Contains("not landing here either"));
+
+        world.FinishMove("goal reached", other);
+        world.HoldsMount = false;
+        Assert.Equal(TravelStatus.Done, Run(travel, world, ticks: 10));
+    }
+
+    [Fact]
+    public void Rerouted_descents_stop_after_three_floors_and_the_landing_fails_as_before()
+    {
+        var world = new FakeTravelWorld
+        {
+            CanFlyHere = true, HoldsMount = true, IsMounted = true, IsInFlight = true,
+            PlayerPosition = Node + new Vector3(60, 20, 0),
+            NearestReachableFn = (near, _) => near,
+        };
+        var travel = new Traveller(world);
+        travel.Begin(1187, Node, fly: true, land: true);
+        TickUntilMoves(travel, world, 1);
+        world.FinishMove("goal reached", Node + new Vector3(0.3f, 0.3f, 0));
+        for (var move = 2; move <= 4; move++)
+        {
+            TickUntilMoves(travel, world, move, max: 20);
+            world.FinishMove("goal reached", world.LastMoveTarget!.Value + new Vector3(0, 2, 0));
+        }
+
+        Assert.Equal(TravelStatus.Failed, Run(travel, world, ticks: 200));
+        Assert.Equal(4, world.MoveCount);   // the flight in, and three floors
+        Assert.Contains("could not get off the mount", travel.FailReason);
+    }
+
+    [Fact]
     public void A_flight_hovering_beside_its_point_is_stopped_and_landed()
     {
         // Ariadne still "moving", hanging in the air over the node, short of its own idea of arrival.

@@ -1,6 +1,11 @@
 # Changelog
 
 <!-- LATEST-START -->
+## v0.1.26 — 2026-12-25
+
+- Landing at a node whose descent stalls after stepping off its rock tries other floors beside it (up to three) instead of giving up after one. Seen at Koppranickel Sand in The Peaks: the landing failed every time from the same spot
+- A node that cannot be landed at or reached twice in a row is left for two minutes, so the stops after it go to other nodes. Before, every stop flew back to it for fourteen minutes and the item was given up
+
 ## v0.1.25 — 2026-12-25
 
 - Bait a fish needs and you do not have is bought first, from the gil merchant easiest to reach: for the gather lists, and for Hephaestus's and Odysseus's requests. When it runs out while fishing, Demeter puts the rod away, buys more and goes back. "Buy bait" in Settings (on by default); "Gil to keep" beside it (20,000) is never spent
