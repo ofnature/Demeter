@@ -1,6 +1,10 @@
 # Changelog
 
 <!-- LATEST-START -->
+## v0.1.27 — 2026-12-28
+
+- An item that is not gathered at all (a monster drop, say) no longer logs a warning each time another plugin asks about it
+
 ## v0.1.26 — 2026-12-25
 
 - Landing at a node whose descent stalls after stepping off its rock tries other floors beside it (up to three) instead of giving up after one. Seen at Koppranickel Sand in The Peaks: the landing failed every time from the same spot

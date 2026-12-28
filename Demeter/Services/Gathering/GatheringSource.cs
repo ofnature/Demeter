@@ -242,9 +242,7 @@ public sealed class GatheringSource : IGatheringSource
         try
         {
             // Which GatheringItem row is this item?
-            var gatheringItem = _data.GetExcelSheet<GatheringItem>()
-                .FirstOrDefault(g => g.Item.RowId == itemId);
-            if (gatheringItem.RowId != 0 || gatheringItem.Item.RowId == itemId)
+            if (RowOf(itemId) is { } gatheringItem)
                 origin = FromGatheringItem(gatheringItem.RowId);
         }
         catch (Exception ex)
@@ -256,6 +254,15 @@ public sealed class GatheringSource : IGatheringSource
         return origin;
     }
 
+    /// <summary>The item's GatheringItem row; null for one that is not gathered (a monster drop, say).</summary>
+    private GatheringItem? RowOf(uint itemId)
+    {
+        foreach (var row in _data.GetExcelSheet<GatheringItem>())
+            if (row.Item.RowId == itemId)
+                return row;
+        return null;
+    }
+
     private readonly Dictionary<uint, IReadOnlyList<uint>> _basesCache = new();
 
     public IReadOnlyList<uint> BasesFor(uint itemId)
@@ -265,9 +272,7 @@ public sealed class GatheringSource : IGatheringSource
         var bases = new List<uint>();
         try
         {
-            var gatheringItem = _data.GetExcelSheet<GatheringItem>()
-                .FirstOrDefault(g => g.Item.RowId == itemId);
-            if (gatheringItem.RowId != 0 || gatheringItem.Item.RowId == itemId)
+            if (RowOf(itemId) is { } gatheringItem)
                 foreach (var b in _data.GetExcelSheet<GatheringPointBase>())
                     foreach (var slot in b.Item)
                         if (slot.RowId == gatheringItem.RowId)
@@ -307,9 +312,7 @@ public sealed class GatheringSource : IGatheringSource
 
             // Quest-hidden items are not in the base's item slots at all — GatheringItemPoint is
             // the sheet that hangs them off their nodes. The Qitari opener's gather is one.
-            var gatheringItem = _data.GetExcelSheet<GatheringItem>()
-                .FirstOrDefault(g => g.Item.RowId == itemId);
-            if (gatheringItem.RowId != 0 || gatheringItem.Item.RowId == itemId)
+            if (RowOf(itemId) is { } gatheringItem)
             {
                 var seen = points.Select(x => x.NodeId).ToHashSet();
                 var linked = new List<GatheringPoint>();
